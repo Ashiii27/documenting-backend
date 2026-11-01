@@ -24,3 +24,20 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
     template literals, ES6+ (spread/rest/modules), error handling, JSON.
   - [Asynchronous JavaScript](./JavaScript/06-async-javascript/) — callbacks &
     callback hell, promises, async/await, the event loop, timers & `nextTick`.
+- **[npm](./npm/)** — package management, kept in its own folder since it isn't a
+  Foundation or a language topic.
+  - [npm / yarn / pnpm](./npm/01-what-is-npm-yarn-pnpm.md) — what a package
+    manager does, and how the three differ.
+  - [`npm init` → package.json](./npm/02-npm-init-package-json.md) — every field,
+    what to actually set, and what not to commit.
+  - [Installing packages](./npm/03-installing-packages.md) — local vs global, and
+    why global installs bite.
+  - [dependencies vs devDependencies](./npm/04-dependencies-vs-devdependencies.md)
+    — the five dependency fields, peers, overrides, `--omit=dev`.
+  - [Semantic versioning](./npm/05-semantic-versioning.md) — `^`, `~`, the 0.x
+    trap, prereleases, ranges vs the lockfile.
+  - [npm scripts](./npm/06-npm-scripts.md) — `start`/`dev`/custom, pre/post
+    hooks, `node_modules/.bin`, passing arguments.
+  - [package-lock.json](./npm/07-package-lock-json.md) — why it matters, and
+    `npm ci` vs `npm install`.
+  - [`npx`](./npm/08-npx.md) — running binaries without installing them.
