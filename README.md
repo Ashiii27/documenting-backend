@@ -15,3 +15,5 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
   - [JavaScript Fundamentals](./Foundations/03-javascript-fundamentals/) —
     types & coercion, functions & `this`, objects/arrays, array methods,
     template literals, ES6+ (spread/rest/modules), error handling, JSON.
+  - [Node.js Core](./Foundations/04-nodejs-core/) — the V8 runtime, Node vs
+    browser JS, blocking vs non-blocking, event-driven architecture.
