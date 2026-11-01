@@ -326,7 +326,7 @@ app.use((err, req, res, next) => {
 
 Two rules: never leak stack traces or SQL to clients (return a request ID and log
 the detail), and never return `200` with an error body — see
-[status codes](../01-how-the-internet-works/06-status-codes.md).
+[status codes](../../Foundations/01-how-the-internet-works/06-status-codes.md).
 
 ### Validation vs exceptions
 

@@ -12,10 +12,13 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
   - [Terminal / Command Line Basics](./Foundations/02-terminal-command-line-basics/)
     — navigating directories, creating files & folders, running scripts,
     environment variables.
-  - [JavaScript Fundamentals](./Foundations/03-javascript-fundamentals/) —
-    types & coercion, functions & `this`, objects/arrays, array methods,
-    template literals, ES6+ (spread/rest/modules), error handling, JSON.
   - [Node.js Core](./Foundations/04-nodejs-core/) — the V8 runtime, Node vs
     browser JS, blocking vs non-blocking, event-driven architecture.
   - [Node.js Essentials](./Foundations/05-nodejs-essentials/) — REPL, running
     files, global objects, CommonJS vs ES modules, how the module system works.
+- **[JavaScript](./JavaScript/)** — the language itself, runtime-independent.
+  - [JavaScript Fundamentals](./JavaScript/03-javascript-fundamentals/) —
+    types & coercion, functions & `this`, objects/arrays, array methods,
+    template literals, ES6+ (spread/rest/modules), error handling, JSON.
+  - [Asynchronous JavaScript](./JavaScript/06-async-javascript/) — callbacks &
+    callback hell, promises, async/await, the event loop, timers & `nextTick`.
