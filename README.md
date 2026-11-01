@@ -9,3 +9,6 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
   - [How the Internet Works](./Foundations/01-how-the-internet-works/) — URL to
     response, client/server, HTTP/HTTPS, request/response cycle, IP/ports/DNS,
     status codes.
+  - [Terminal / Command Line Basics](./Foundations/02-terminal-command-line-basics/)
+    — navigating directories, creating files & folders, running scripts,
+    environment variables.

@@ -9,6 +9,7 @@ something you'll be asked about in an interview or debug at 2 AM.
 | # | Topic | Notes |
 |---|-------|-------|
 | 01 | How the Internet Works | [01-how-the-internet-works/](./01-how-the-internet-works/) |
+| 02 | Terminal / Command Line Basics | [02-terminal-command-line-basics/](./02-terminal-command-line-basics/) |
 
 ## How to read these notes
 
