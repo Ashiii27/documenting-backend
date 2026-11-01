@@ -27,6 +27,10 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
     template literals, ES6+ (spread/rest/modules), error handling, JSON.
   - [Asynchronous JavaScript](./JavaScript/06-async-javascript/) — callbacks &
     callback hell, promises, async/await, the event loop, timers & `nextTick`.
+- **[Express](./Express/)** — the framework layer on top of `node:http`.
+  - [Routing](./Express/10-routing/) — HTTP methods, route parameters
+    (`req.params`), query strings (`req.query`), request bodies (`req.body`),
+    `app.route()` chaining, and `express.Router()` for modular routes.
 - **[npm](./npm/)** — package management, kept in its own folder since it isn't a
   Foundation or a language topic.
   - [npm / yarn / pnpm](./npm/01-what-is-npm-yarn-pnpm.md) — what a package

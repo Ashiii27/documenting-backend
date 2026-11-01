@@ -18,8 +18,9 @@ something you'll be asked about in an interview or debug at 2 AM.
 Topics 03 (JavaScript Fundamentals) and 06 (Asynchronous JavaScript) live in
 [JavaScript/](../JavaScript/) instead — they're about the language itself, not the
 network, the shell, or the Node runtime. Topic 08 (npm) has its own top-level
-folder at [npm/](../npm/). Numbers follow the master curriculum outline, which is
-why there are gaps here.
+folder at [npm/](../npm/), and topic 10 (Routing with Express) lives in
+[Express/](../Express/) since this folder is deliberately framework-free. Numbers
+follow the master curriculum outline, which is why there are gaps here.
 
 ## How to read these notes
 
