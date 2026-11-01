@@ -18,6 +18,9 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
     files, global objects, CommonJS vs ES modules, how the module system works.
   - [Built-in Node Modules](./Foundations/07-builtin-node-modules/) — `path`,
     `fs`, `http` (raw server), `url`, `os`, `events`.
+  - [Essential Dev Tools](./Foundations/09-essential-dev-tools/) — `nodemon`
+    (auto-restart), `dotenv` (`.env` files), ESLint (code quality), Prettier
+    (formatting).
 - **[JavaScript](./JavaScript/)** — the language itself, runtime-independent.
   - [JavaScript Fundamentals](./JavaScript/03-javascript-fundamentals/) —
     types & coercion, functions & `this`, objects/arrays, array methods,
