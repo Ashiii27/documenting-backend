@@ -1,0 +1,24 @@
+# Foundations
+
+Notes on the fundamentals every backend engineer should know cold. These are the
+"layer zero" topics — nothing here is framework-specific, and everything here is
+something you'll be asked about in an interview or debug at 2 AM.
+
+## Index
+
+| # | Topic | Notes |
+|---|-------|-------|
+| 01 | How the Internet Works | [01-how-the-internet-works/](./01-how-the-internet-works/) |
+
+## How to read these notes
+
+Each topic folder has its own `README.md` acting as an index, plus one file per
+sub-topic. Files are numbered so the reading order is alphabetical in a file
+browser.
+
+Notation used throughout:
+
+- `→` means "flows to" / "causes".
+- `[brackets]` in a diagram are a note about what the component owns.
+- Code blocks with `$` are commands you can run locally to see the thing
+  yourself. Run them. Reading about DNS is not the same as watching `dig` answer.
