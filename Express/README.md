@@ -15,6 +15,7 @@ numbered folders here, the same way the language topics live under
 | # | Topic | Notes |
 |---|-------|-------|
 | 10 | Routing | [10-routing/](./10-routing/) |
+| 11 | Middleware | [11-middleware/](./11-middleware/) |
 
 ## Version note
 

@@ -31,6 +31,10 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
   - [Routing](./Express/10-routing/) — HTTP methods, route parameters
     (`req.params`), query strings (`req.query`), request bodies (`req.body`),
     `app.route()` chaining, and `express.Router()` for modular routes.
+  - [Middleware](./Express/11-middleware/) — what middleware is, `next()` and
+    its variants, application- vs router-level, built-in parsers and
+    `express.static`, third-party (`cors`, `morgan`, `helmet`), error handling,
+    and execution order.
 - **[npm](./npm/)** — package management, kept in its own folder since it isn't a
   Foundation or a language topic.
   - [npm / yarn / pnpm](./npm/01-what-is-npm-yarn-pnpm.md) — what a package
