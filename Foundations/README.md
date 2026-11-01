@@ -10,6 +10,7 @@ something you'll be asked about in an interview or debug at 2 AM.
 |---|-------|-------|
 | 01 | How the Internet Works | [01-how-the-internet-works/](./01-how-the-internet-works/) |
 | 02 | Terminal / Command Line Basics | [02-terminal-command-line-basics/](./02-terminal-command-line-basics/) |
+| 03 | JavaScript Fundamentals | [03-javascript-fundamentals/](./03-javascript-fundamentals/) |
 
 ## How to read these notes
 

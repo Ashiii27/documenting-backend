@@ -12,3 +12,6 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
   - [Terminal / Command Line Basics](./Foundations/02-terminal-command-line-basics/)
     — navigating directories, creating files & folders, running scripts,
     environment variables.
+  - [JavaScript Fundamentals](./Foundations/03-javascript-fundamentals/) —
+    types & coercion, functions & `this`, objects/arrays, array methods,
+    template literals, ES6+ (spread/rest/modules), error handling, JSON.
