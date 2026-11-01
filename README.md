@@ -17,3 +17,5 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
     template literals, ES6+ (spread/rest/modules), error handling, JSON.
   - [Node.js Core](./Foundations/04-nodejs-core/) — the V8 runtime, Node vs
     browser JS, blocking vs non-blocking, event-driven architecture.
+  - [Node.js Essentials](./Foundations/05-nodejs-essentials/) — REPL, running
+    files, global objects, CommonJS vs ES modules, how the module system works.

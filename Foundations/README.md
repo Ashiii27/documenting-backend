@@ -12,6 +12,7 @@ something you'll be asked about in an interview or debug at 2 AM.
 | 02 | Terminal / Command Line Basics | [02-terminal-command-line-basics/](./02-terminal-command-line-basics/) |
 | 03 | JavaScript Fundamentals | [03-javascript-fundamentals/](./03-javascript-fundamentals/) |
 | 04 | What is Node.js? | [04-nodejs-core/](./04-nodejs-core/) |
+| 05 | Node.js Essentials | [05-nodejs-essentials/](./05-nodejs-essentials/) |
 
 ## How to read these notes
 
