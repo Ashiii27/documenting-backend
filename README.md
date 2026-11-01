@@ -35,6 +35,9 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
     its variants, application- vs router-level, built-in parsers and
     `express.static`, third-party (`cors`, `morgan`, `helmet`), error handling,
     and execution order.
+  - [RESTful API Design](./Express/12-restful-api-design/) — what REST is,
+    resource naming, CRUD mapped to HTTP methods, status codes, versioning
+    (`/api/v1`), and a complete CRUD API built end to end.
 - **[npm](./npm/)** — package management, kept in its own folder since it isn't a
   Foundation or a language topic.
   - [npm / yarn / pnpm](./npm/01-what-is-npm-yarn-pnpm.md) — what a package
