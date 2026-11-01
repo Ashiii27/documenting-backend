@@ -16,6 +16,8 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
     browser JS, blocking vs non-blocking, event-driven architecture.
   - [Node.js Essentials](./Foundations/05-nodejs-essentials/) — REPL, running
     files, global objects, CommonJS vs ES modules, how the module system works.
+  - [Built-in Node Modules](./Foundations/07-builtin-node-modules/) — `path`,
+    `fs`, `http` (raw server), `url`, `os`, `events`.
 - **[JavaScript](./JavaScript/)** — the language itself, runtime-independent.
   - [JavaScript Fundamentals](./JavaScript/03-javascript-fundamentals/) —
     types & coercion, functions & `this`, objects/arrays, array methods,
