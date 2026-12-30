@@ -39,13 +39,17 @@ In practice: a separate connection pool, a separate thread pool, a separate grou
 
 After 3 failures in a row, stop asking. It works like the fuse box at home:
 
-```
-CLOSED      calls go through, failures are counted
-   ↓  3 in a row
-OPEN        nobody calls; fail immediately
-   ↓  after half a second
-HALF-OPEN   let ONE call through to look
-   ↓  it worked → CLOSED        it failed → OPEN again
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Closed
+  Closed --> Open: 3 failures in a row
+  Open --> HalfOpen: after half a second
+  HalfOpen --> Closed: it worked
+  HalfOpen --> Open: it failed
+  state "HALF-OPEN<br/>one call may try" as HalfOpen
+  state "CLOSED<br/>calls go through" as Closed
+  state "OPEN<br/>fail at once" as Open
 ```
 
 It helps both sides. Your users don't wait for something that won't come, and the broken service gets some peace to recover.

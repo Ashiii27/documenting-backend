@@ -15,6 +15,22 @@ A worker sends an email, and the power goes out before it can write "done":
 emails sent for orders: [1, 2, 2]
 ```
 
+```mermaid
+sequenceDiagram
+  participant Q as Queue
+  participant A as Worker A
+  participant B as Worker B
+  participant M as Mail server
+  Q->>A: receipt for order 2
+  A->>M: send it
+  M-->>A: sent
+  Note over A: dies before it can say "done"
+  Note over Q: the lease runs out
+  Q->>B: receipt for order 2
+  B->>M: send it, again
+  B->>Q: done
+```
+
 Order 2's customer got two receipts. When the lease ran out, the queue saw a job that was started and never finished. Did the email go
 out? **Nobody can know.** There are only two choices:
 

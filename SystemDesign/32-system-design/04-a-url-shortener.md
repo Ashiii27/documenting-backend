@@ -52,8 +52,11 @@ We want statistics later, and must be able to stop harmful links. So **302**, wi
 
 ## 4. The simple version
 
-```
-browser → CDN → load balancer → servers → Redis → PostgreSQL
+```mermaid
+flowchart LR
+  b["browser"] --> cdn["CDN"] --> lb["load<br/>balancer"] --> s["servers<br/>no state"]
+  s -->|"first"| r[("Redis<br/>popular links")]
+  s -->|"if it isn't there"| p[("PostgreSQL<br/>all links")]
 ```
 
 A few servers without any state. Redis holds the popular links. If 10 million are in there, that's 10 M × 500 bytes = 5 GB, which is one ordinary machine.

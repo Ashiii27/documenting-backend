@@ -8,12 +8,17 @@
 
 A **VPC** is a private network in the cloud. A normal arrangement has two parts:
 
-```
-internet
-   │
-public part      load balancer                        the only thing the world can reach
-   │
-private part     your servers  →  database, Redis     no address on the internet
+```mermaid
+flowchart LR
+  net["the internet"] --> lb
+  subgraph pub["public part"]
+    lb["load balancer"]
+  end
+  subgraph priv["private part: no address on the internet"]
+    direction LR
+    app["your servers"] --> db[("database<br/>Redis")]
+  end
+  lb --> app
 ```
 
 **The database must never be reachable from the internet.** Not even with a good password, and not even "for a moment". Open databases are found within hours.

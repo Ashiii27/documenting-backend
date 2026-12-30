@@ -38,6 +38,22 @@ with an Idempotency-Key
 
 It's like a cloakroom ticket. Show it twice, and you still get one coat.
 
+```mermaid
+sequenceDiagram
+  participant A as Ada's app
+  participant S as Shop
+  participant B as Bank
+  Note over A: she presses Pay: key 5f0c…
+  A->>S: pay, key 5f0c…
+  S->>B: charge the card
+  B-->>S: done
+  Note over S: saves the answer<br/>beside the key
+  S--xA: 201, lost in the tunnel
+  A->>S: pay, key 5f0c…
+  Note over S: seen it before
+  S-->>A: 201, the saved answer
+```
+
 Stripe, PayPal, Adyen and most other payment companies work this way.
 
 ## Building it

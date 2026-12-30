@@ -93,6 +93,18 @@ Job 3 will **never** work, because "ten" isn't a number. This is a **poison mess
 and enough of them would keep all your workers busy. After four tries it goes to the **dead** pile, better known as a **dead letter
 queue**.
 
+A job's whole life:
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> ready: added
+  ready --> running: a worker takes it
+  running --> ready: it failed, or the lease ran out
+  running --> done: it worked
+  running --> dead: failed 4 times
+```
+
 **Somebody has to look at that pile.** Set an alert for when it isn't empty. After fixing the bug, set those jobs back to `ready`.
 
 If you already know a retry can't help, such as for a deleted user, don't retry at all.

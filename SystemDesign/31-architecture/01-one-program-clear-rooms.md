@@ -47,6 +47,18 @@ And they may only depend on each other in one direction:
 
 If two modules need each other, they're really one, or something in the middle is missing.
 
+```mermaid
+flowchart LR
+  subgraph shop["one program, one deployment, one database"]
+    direction LR
+    orders["orders"] -->|"front door"| catalog["catalog"]
+    orders -->|"front door"| payments["payments"]
+    orders --- to[("orders tables")]
+    catalog --- tc[("catalog tables")]
+    payments --- tp[("payments tables")]
+  end
+```
+
 ## Rules need a guard
 
 Rules on a wiki last until the first busy week. So let a program check them. The example has one, in about 25 lines:

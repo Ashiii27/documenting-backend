@@ -12,6 +12,32 @@
 
 **WebSocket.** The connection stops being HTTP and becomes a phone line. Both sides talk whenever they like.
 
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant S as Server
+  rect rgba(128, 128, 128, 0.15)
+    Note over B,S: Polling
+    B->>S: anything new?
+    S-->>B: no
+    B->>S: anything new?
+    S-->>B: yes, this
+  end
+  rect rgba(128, 128, 128, 0.15)
+    Note over B,S: Server-sent events
+    B->>S: tell me what happens
+    S-->>B: this
+    S-->>B: and this
+  end
+  rect rgba(128, 128, 128, 0.15)
+    Note over B,S: WebSocket
+    B->>S: hello
+    S->>B: hello
+    S->>B: news!
+    B->>S: thanks
+  end
+```
+
 | | Polling | SSE | WebSocket |
 |---|---|---|---|
 | Direction | the browser asks | server → browser | both ways |

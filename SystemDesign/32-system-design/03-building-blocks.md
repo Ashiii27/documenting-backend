@@ -25,6 +25,15 @@ One **primary** takes the writes, and **replicas** follow it. Reads can go to an
 - If the primary dies, a replica takes over. Whatever hadn't been copied yet is lost, unless writes wait for at least one replica (**synchronous**), which makes them slower.
 - Copies help with reading. **They don't help with writing**, since every copy has to do every write.
 
+```mermaid
+flowchart LR
+  app["your servers"] -->|"all writes"| p[("primary")]
+  p -.->|"copies, a little later"| r1[("replica 1")]
+  p -.->|"copies, a little later"| r2[("replica 2")]
+  r1 -->|"reads"| app
+  r2 -->|"reads"| app
+```
+
 ## Splitting (sharding)
 
 Each machine holds part of the data. Now writes are spread as well. The price is high: joins and transactions across machines are gone or painful.
@@ -52,6 +61,11 @@ ring, 200 points each        moved  19%    share of A B C D: 27% 26% 26% 21%
 With the first method, **80% of all keys** suddenly belong somewhere else. For a cache, that means it's as good as empty, and the database gets everything at once.
 
 **Consistent hashing** puts the servers on a circle, and each key belongs to the next server along. A new server takes only its own share, ideally 20% here.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./images/hash-ring-dark.svg">
+  <img src="./images/hash-ring-light.svg" alt="Two circles, showing which part moves when server E is added. With 1 point for each server, E takes one piece of 17%, and the servers sit unevenly: D and B are almost at the same place. With 200 points each, E takes many thin slices from all around the circle, 19% in total.">
+</picture>
 
 The second line shows why the simple version isn't enough: with one point each, chance gave B 1% and D 55%. Real systems give every server many points (**virtual nodes**).
 

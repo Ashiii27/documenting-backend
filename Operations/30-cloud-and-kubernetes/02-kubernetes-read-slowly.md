@@ -18,6 +18,13 @@ You don't say "start three servers". You say "**there shall be three**". If one 
 | **Node** | a machine |
 | **Namespace** | a folder that keeps things apart |
 
+```mermaid
+flowchart LR
+  u["visitors"] --> i["Ingress<br/>the door, HTTPS"] --> s["Service<br/>one fixed address"]
+  s --> p1["Pod<br/>on node 1"] & p2["Pod<br/>on node 2"] & p3["Pod<br/>on node 3"]
+  p1 & p2 & p3 -.- d["Deployment<br/>there shall be 3"]
+```
+
 ## The lines that matter
 
 The full file is [`shop.yaml`](./examples/shop.yaml). The numbers below are in its comments.

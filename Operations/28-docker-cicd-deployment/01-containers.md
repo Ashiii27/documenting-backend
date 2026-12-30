@@ -60,6 +60,16 @@ found in a layer: .env → API_KEY=not-a-real-key
 
 Gone from the last layer, and still there for anyone who looks in the first. The same is true for `ARG` and `ENV`. If a build really needs a secret, use `RUN --mount=type=secret`. If the **running** app needs it, give it when starting.
 
+```mermaid
+flowchart BT
+  l1["layer: node:26-alpine"] --> l2["layer: COPY .env<br/>the key is in here, for good"]
+  l2 --> l3["layer: RUN rm .env<br/>only a note that says 'hide it'"]
+  l3 --> c["what the container sees:<br/>no .env"]
+  class l2 bad
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
 ### It can't hear you
 
 ```

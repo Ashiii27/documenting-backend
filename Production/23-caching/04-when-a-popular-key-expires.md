@@ -21,6 +21,26 @@ old page first     1 queries   slowest visitor 0.14 s
 With 5,000 visitors, the queries slow each other down, building takes longer, and even more people arrive in the meantime. The database was only fine **because** of the
 cache. This is called a **cache stampede**, or thundering herd.
 
+```mermaid
+flowchart TB
+  subgraph all["Careless"]
+    direction LR
+    v1["visitor 1"] --> d[("database<br/>50 queries")]
+    v2["visitor 2"] --> d
+    v3["visitor 50"] --> d
+  end
+  subgraph one["Only one builds"]
+    direction LR
+    w2["visitor 2"] -.->|"waits for"| w1["visitor 1<br/>builds the page"] --> d1[("database<br/>1 query")]
+    w3["visitor 50"] -.->|"waits for"| w1
+  end
+  all ~~~ one
+  class d bad
+  class d1 good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
 ## Fix 1: only one builds
 
 ```python

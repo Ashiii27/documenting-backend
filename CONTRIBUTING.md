@@ -30,6 +30,15 @@ language would write it; do not translate the JavaScript line by line.
   in the right stage of [ROADMAP.md](./ROADMAP.md).
 - Don't rename or move existing folders, because other notes link to them.
 
+## Diagrams
+
+- **Boxes, arrows and conversations:** write them as [Mermaid](https://mermaid.js.org/) in a
+  ` ```mermaid ` block. GitHub draws it, in light and dark mode. Look at the preview before you
+  push, since a small typing mistake shows an error box in place of the picture.
+- **Keep it small.** Seven boxes explain more than twenty. If it gets wide, the text shrinks.
+- **Charts with numbers** come from `node scripts/draw_charts.mjs`, which uses the same numbers as
+  the examples. Change the script and run it again; don't edit the images by hand.
+
 ## Before you push
 
 ```bash

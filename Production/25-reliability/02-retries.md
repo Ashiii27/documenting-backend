@@ -19,6 +19,16 @@ one tap, 3 layers with 3 tries each: 27 calls to a database that is already down
 
 Just as it tries to stand up, it gets 27 times the traffic. This is a **retry storm**, and it's how a two-minute problem becomes a two-hour one.
 
+```mermaid
+flowchart LR
+  app["mobile app<br/>one tap, 3 tries"] -->|"3 calls"| g["gateway<br/>3 tries for each"]
+  g -->|"9 calls"| o["orders service<br/>3 tries for each"]
+  o -->|"27 calls"| d[("database<br/>already down")]
+  class d bad
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
 **Retry in one place only.** Usually that's the one closest to the problem. The others should pass the error on.
 
 ## When it goes wrong: everyone at once
@@ -41,6 +51,13 @@ all still come back together, only later.
 const backoff = (attempt, base = 100, max = 10_000) =>
   Math.random() * Math.min(max, base * 2 ** attempt);
 ```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./images/retries-dark.svg">
+  <img src="./images/retries-light.svg" alt="Three charts of 1,000 clients trying again. Every 100 ms: five spikes of 1,000 calls. Waiting longer each time: still five spikes of 1,000, further apart. With randomness: at most 157 at once, spread over three seconds.">
+</picture>
+
+Each spike is a thousand calls hitting a server that has only just come back. (The third panel uses the same random numbers as the example.)
 
 The same trick helps wherever many machines do something at the same time: expiring cache keys, scheduled jobs, reconnecting WebSockets.
 

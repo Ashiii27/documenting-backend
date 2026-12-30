@@ -39,7 +39,7 @@ sequenceDiagram
   rect rgba(128, 128, 128, 0.15)
     Note over B,DB: Token: nobody is asked
     B->>S: Bearer eyJhbGci…
-    S->>S: is the signature right? has it expired?
+    Note over S: is the signature right?<br/>has it expired?
     S-->>B: here you are
   end
 ```

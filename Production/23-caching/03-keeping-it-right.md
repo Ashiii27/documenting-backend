@@ -32,6 +32,23 @@ the reader wakes up and stores 10.
 
 That needs unlucky timing, and it's rare. With a lot of traffic, rare things happen every day.
 
+```mermaid
+sequenceDiagram
+  participant R as Slow reader
+  participant C as Cache
+  participant D as Database
+  participant W as Writer
+  R->>C: price?
+  C-->>R: nothing here
+  R->>D: price?
+  D-->>R: 10
+  Note over R: is delayed…
+  W->>D: save 12
+  W->>C: delete the key
+  R->>C: store 10
+  Note over C,D: cache 10, database 12
+```
+
 **6. With versions.** Store a version number beside the value, and refuse to replace a newer one with an older one:
 
 ```lua

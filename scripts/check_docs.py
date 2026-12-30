@@ -18,6 +18,7 @@ ENTRY = "README.md"  # the front page: nothing has to link to it
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 HEADING = re.compile(r"#{1,6}\s+(.*?)\s*#*$")
 LINK = re.compile(r"\]\(([^)\s]+)[^)]*\)")
+IMAGE = re.compile(r'(?:src|srcset)="([^"]+)"')
 HTML_ID = re.compile(r'(?:id|name)="([^"]+)"')
 EXTERNAL = re.compile(r"[a-z][a-z0-9+.-]*:", re.I)
 
@@ -76,7 +77,7 @@ def main():
     for name in files:
         for number, line in prose[name]:
             line = re.sub(r"`[^`]*`", "code", line)  # ignore links inside inline code
-            for url in LINK.findall(line):
+            for url in LINK.findall(line) + IMAGE.findall(line):
                 if EXTERNAL.match(url):
                     continue
                 links += 1

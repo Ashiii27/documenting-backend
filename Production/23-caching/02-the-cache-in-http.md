@@ -17,6 +17,20 @@ again, after a price changed       200   21779 bytes  ETag "UiEGgtgv_aoPtCH3"
 
 `304 Not Modified` means "what you have is still right". Twenty-one kilobytes became none, and the answer is never out of date.
 
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant S as Server
+  B->>S: GET /products
+  S-->>B: 200, 21,781 bytes, ETag "RQEB…"
+  Note over B: keeps both
+  B->>S: GET /products, If-None-Match "RQEB…"
+  S-->>B: 304, 0 bytes: still the same
+  Note over S: a price changes
+  B->>S: GET /products, If-None-Match "RQEB…"
+  S-->>B: 200, all of it, ETag "UiEG…"
+```
+
 ```js
 if (req.headers['if-none-match'] === etag) return res.writeHead(304).end();
 ```

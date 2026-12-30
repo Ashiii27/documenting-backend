@@ -55,6 +55,16 @@ idempotent:   it never counts twice
 
 Together they give you what people mean by "exactly once".
 
+```mermaid
+flowchart LR
+  app["your code"] --> o & b
+  subgraph t["one transaction"]
+    o[("orders")]
+    b[("outbox")]
+  end
+  b --> relay["relay"] -->|"at least once"| w["warehouse<br/>ignores repeats"]
+```
+
 ## If your queue is already in your database
 
 Then you have this for free. Adding the job in the same transaction as the order **is** an outbox. It's a very good reason to begin with a
@@ -71,10 +81,15 @@ layout, so many teams still use it to read an outbox table.
 Booking a trip means a flight, a hotel and a payment, in three services. There's no transaction across all three. Instead, each step gets an
 **undo**:
 
-```
-reserve flight ✓  →  reserve hotel ✓  →  take payment ✗
-                                              ↓
-cancel flight  ←  cancel hotel  ←  start undoing
+```mermaid
+flowchart LR
+  f["reserve flight"] -->|"ok"| h["reserve hotel"] -->|"ok"| p["take payment"]
+  p -->|"refused"| ch["cancel hotel"]
+  ch --> cf["cancel flight"]
+  class f,h good
+  class p bad
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
 ```
 
 This is a **saga**. Some things to know before you build one:

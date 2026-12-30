@@ -19,6 +19,14 @@ People read far more than they post, so do it on writing. Until someone with 100
 
 **The answer is both.** On writing for normal people. For the famous few, collect on reading, and mix the two.
 
+```mermaid
+flowchart LR
+  ada["Ada posts<br/>500 followers"] -->|"500 small writes, now"| feed[("Alan's feed<br/>a ready list")]
+  star["a star posts<br/>100 million followers"] -->|"one write"| posts[("the star's posts")]
+  feed --> alan["Alan opens the app"]
+  posts -->|"fetched while reading"| alan
+```
+
 Also: store only ids in the feeds. Keep only the newest 1,000. Don't build feeds for people who haven't been here for a month. Use "older than this id" for paging, not page numbers.
 
 ## 2. Chat (WhatsApp, Slack)

@@ -39,6 +39,23 @@ close.
 
 **Step 4** must be shorter than the platform's own limit: Docker waits 10 seconds, and Kubernetes 30. After that comes `SIGKILL`, and nobody can catch that one.
 
+```mermaid
+sequenceDiagram
+  participant P as Platform
+  participant L as Load balancer
+  participant O as Old version
+  participant N as New version
+  P->>N: start
+  L->>N: ready?
+  N-->>L: yes
+  P->>O: SIGTERM: please finish
+  L->>O: ready?
+  O-->>L: no
+  Note over O: still answers<br/>for a few seconds
+  L->>N: all new requests
+  Note over O: finishes what's running,<br/>then leaves
+```
+
 | Language | How |
 |---|---|
 | Node.js | `process.on('SIGTERM', …)` and `server.close()` |

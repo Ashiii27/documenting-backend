@@ -60,6 +60,20 @@ Rewriting everything at once nearly always fails, because the old system keeps c
 5. Move 1% over, then more, then everything.
 6. **Delete the old code.** Many teams never get here, and keep two systems forever.
 
+Step 5, halfway there:
+
+```mermaid
+flowchart LR
+  u["requests"] --> f{{"switch"}}
+  f -->|"99%"| m["the monolith<br/>email code still inside"]
+  f -->|"1%, then more"| n["the new email service"]
+  m --- dm[("its tables")]
+  n --- dn[("its own tables")]
+  class n good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
 Start with something at the edge, such as sending email. Not with the heart of the system.
 
 ## Questions before you split

@@ -29,6 +29,21 @@ res.status(201).json(user);
 
 A separate program, the **worker**, takes jobs from the queue and does them.
 
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant A as API
+  participant Q as Queue
+  participant W as Worker
+  U->>A: sign up
+  Note over A: saves the user, 20 ms
+  A->>Q: job: welcome, user 17
+  A-->>U: 201, welcome!
+  W->>Q: anything to do?
+  Q-->>W: welcome, user 17
+  Note over W: email, picture,<br/>sales tool: 2,900 ms
+```
+
 ## What you get
 
 - **A fast answer.**

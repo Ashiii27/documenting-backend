@@ -8,9 +8,22 @@
 
 When an order is paid, the warehouse has to pack, the customer gets an email, and the points go up:
 
-```
-with calls     orders → warehouse, orders → email, orders → points
-with events    orders says "order 81 was paid"      warehouse, email and points listen
+```mermaid
+flowchart LR
+  subgraph calls["With calls: orders knows everyone"]
+    direction LR
+    o1["orders"] --> w1["warehouse"]
+    o1 --> e1["email"]
+    o1 --> p1["points"]
+  end
+  subgraph events["With events: orders knows nobody"]
+    direction LR
+    o2["orders"] --> b(["order 81<br/>was paid"])
+    b -.->|"heard by"| w2["warehouse"]
+    b -.->|"heard by"| e2["email"]
+    b -.->|"heard by"| p2["points"]
+  end
+  calls ~~~ events
 ```
 
 With calls, `orders` has to know everybody. When marketing wants something too, you change `orders` again. With events, it knows nobody. New listeners come without anyone touching it.

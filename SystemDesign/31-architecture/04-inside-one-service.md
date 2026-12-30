@@ -38,9 +38,17 @@ export const placeOrder = (lines) => pay(total(lines));
 
 Normally, your rules import the database code. **Ports and adapters** (also called hexagonal architecture) reverses that: the rules say what they need, and the database code fits itself to that.
 
-```
-rules:      "I need something that can findOrder(id) and saveOrder(order)"      ← a port
-outside:    PostgresOrders does that       MemoryOrders does it for tests       ← adapters
+```mermaid
+flowchart LR
+  web["website"] --> rules
+  job["nightly job"] --> rules
+  test["test"] --> rules
+  rules["the rules"] --> port(["a port:<br/>findOrder, saveOrder"])
+  port -.-|"fits"| pg["PostgresOrders<br/>an adapter"]
+  port -.-|"fits"| mem["MemoryOrders<br/>an adapter for tests"]
+  class rules good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
 ```
 
 The rules are then free of frameworks, and you can swap the outside.

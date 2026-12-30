@@ -18,6 +18,21 @@ no signature                           400 wrong signature
 a real one, recorded an hour ago       400 too old
 ```
 
+```mermaid
+flowchart TD
+  m["a message arrives"] --> s{{"is the signature right?"}}
+  s -->|"no"| r1["400"]
+  s -->|"yes"| o{{"newer than 5 minutes?"}}
+  o -->|"no"| r2["400"]
+  o -->|"yes"| d{{"seen this id before?"}}
+  d -->|"yes"| ok2["200, and do nothing"]
+  d -->|"no"| ok["save it, say 200,<br/>do the work in a job"]
+  class ok,ok2 good
+  class r1,r2 bad
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
 ### 1. Is it really them?
 
 They sign each message with a secret you both know. You make the same signature and compare:
