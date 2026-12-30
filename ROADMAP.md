@@ -101,8 +101,8 @@ the API slows down or degrades, but does not fall over.
 
 | # | Topic | Status |
 |---|---|---|
-| 26 | Real-time updates, webhooks and file uploads | 🚧 |
-| 27 | GraphQL and gRPC | 🚧 |
+| 26 | [Real-time, Webhooks and Uploads](./BeyondREST/26-realtime-webhooks-uploads/) | ✅ |
+| 27 | [GraphQL and gRPC](./BeyondREST/27-graphql-and-grpc/) | ✅ |
 
 **Move on when you can:** say which of REST, GraphQL, gRPC, WebSockets and webhooks
 you would choose for a given feature, and what that choice costs you.

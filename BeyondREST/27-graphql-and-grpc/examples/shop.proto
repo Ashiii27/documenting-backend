@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package shop;
+
+service Shop {
+  rpc GetPrice (PriceRequest) returns (Price);
+  // The server keeps sending until the order has arrived.
+  rpc FollowOrder (OrderRequest) returns (stream OrderUpdate);
+}
+
+message PriceRequest {
+  string product = 1;
+}
+
+message Price {
+  string product = 1;
+  int32 cents = 2;
+}
+
+message OrderRequest {
+  int64 order_id = 1;
+}
+
+message OrderUpdate {
+  string status = 1;
+}

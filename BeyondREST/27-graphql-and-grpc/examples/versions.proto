@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package versions;
+
+// What an old program still uses.
+message Old {
+  string name = 1;
+  int32 cents = 2;
+}
+
+// A new field with a new number.
+message NewGood {
+  string name = 1;
+  int32 cents = 2;
+  string currency = 3;
+}
+
+// Someone "tidied up" the numbers.
+message NewBad {
+  string name = 1;
+  int32 stock = 2;
+  int32 cents = 3;
+}

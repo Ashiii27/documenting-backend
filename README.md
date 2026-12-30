@@ -113,6 +113,11 @@ note says that too.
     built from scratch, jobs that run twice, the outbox, and choosing a broker.
   - [Reliability](./Production/25-reliability/) — timeouts, retries, idempotency keys,
     circuit breakers, and deciding how reliable is enough.
+- **[Beyond REST](./BeyondREST/)** — when "ask, and get an answer" isn't enough.
+  - [Real-time, Webhooks and Uploads](./BeyondREST/26-realtime-webhooks-uploads/) —
+    server-sent events, WebSockets, signed webhooks, and files too big for memory.
+  - [GraphQL and gRPC](./BeyondREST/27-graphql-and-grpc/) — what each solves, what each
+    costs, and how to choose.
 - **[Languages](./Languages/)** — the same ideas outside JavaScript.
   - [One API, Five Languages](./Languages/18-one-api-five-languages/) — one small API in
     Node.js, Python, Go, Java and C#, checked by one shared test.
