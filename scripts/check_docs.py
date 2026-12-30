@@ -82,8 +82,8 @@ def main():
                 links += 1
                 path, _, anchor = url.partition("#")
                 target = ((ROOT / name).parent / path).resolve() if path else ROOT / name
-                if target.is_dir():
-                    target = target / "README.md"
+                if target.is_dir() and (target / "README.md").exists():
+                    target = target / "README.md"  # GitHub shows this for a folder link
                 if not target.exists() or not target.is_relative_to(ROOT):
                     problems.append(f"{name}:{number}: broken link {url}")
                     continue

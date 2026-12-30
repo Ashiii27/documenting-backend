@@ -1,0 +1,11 @@
+# Dependencies and build output: a command can recreate these
+node_modules/
+.venv/
+__pycache__/
+target/
+bin/
+obj/
+
+# Secrets
+.env
+!.env.example

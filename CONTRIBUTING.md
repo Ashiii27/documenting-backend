@@ -38,3 +38,8 @@ python3 scripts/check_docs.py
 
 It finds broken links, headings that no longer exist, unclosed code blocks, and
 notes that nothing links to. It needs only Python 3 and Git.
+
+## License
+
+By contributing, you agree that your code is shared under the [MIT license](./LICENSE) and your
+writing under [CC BY 4.0](./LICENSE-CC-BY-4.0.txt), like the rest of the repository.

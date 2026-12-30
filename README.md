@@ -119,3 +119,12 @@ note says that too.
 
 Found a mistake, or want to add an example in your language? See
 [CONTRIBUTING.md](./CONTRIBUTING.md).
+
+## License
+
+Use this however you like, including at work, in a course or in your own product. Just give
+credit.
+
+- **Code**, including the code samples inside the notes: [MIT](./LICENSE)
+- **Notes and other text**: [CC BY 4.0](./LICENSE-CC-BY-4.0.txt). Credit "Ashiii27", link to this
+  repository, and say if you changed anything.
