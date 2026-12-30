@@ -103,6 +103,9 @@ note says that too.
     Google, and the reset and two-factor flows people forget.
   - [API Security](./Security/20-api-security/) — injection, server-side request forgery,
     CORS, rate limits, secrets and dependencies, each with the attack and the fix.
+- **[Testing](./Testing/)** — knowing that it works, and changing it without fear.
+  - [Testing a Backend](./Testing/21-testing/) — tests that notice mistakes, fakes and
+    real databases, API tests, and tests that only fail sometimes.
 - **[Languages](./Languages/)** — the same ideas outside JavaScript.
   - [One API, Five Languages](./Languages/18-one-api-five-languages/) — one small API in
     Node.js, Python, Go, Java and C#, checked by one shared test.

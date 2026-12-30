@@ -81,7 +81,7 @@ same moment, reproduce it, and fix it.
 |---|---|---|
 | 19 | [Authentication and Authorization](./Security/19-authentication-and-authorization/) | ✅ |
 | 20 | [API Security](./Security/20-api-security/) | ✅ |
-| 21 | Testing | 🚧 |
+| 21 | [Testing a Backend](./Testing/21-testing/) | ✅ |
 
 **Move on when you can:** log in as one user, try to read another user's data, and
 have a failing test that proves whether it is possible.
