@@ -7,7 +7,7 @@ You don't need any experience to start. If you already build APIs, you can jump
 straight to the parts you're missing.
 
 **[Open the roadmap →](./ROADMAP.md)** It gives the order to learn things in, where
-to start for your level, and which topics are written so far.
+to start for your level, and how to tell when you're ready to move on.
 
 ## What a backend does
 
@@ -33,7 +33,8 @@ note says that too.
 ## What you need
 
 - A computer with a terminal (on Windows, use WSL)
-- [Node.js](https://nodejs.org/) 22 or newer
+- [Node.js](https://nodejs.org/) 22.13 or newer
+- [Python](https://www.python.org/) 3, for some of the examples and tests
 - [Git](https://git-scm.com/)
 - From Stage 4: [Docker](https://docs.docker.com/get-docker/), or PostgreSQL installed
   directly
@@ -125,6 +126,18 @@ note says that too.
     millions, with logs, metrics and traces.
   - [Cloud and Kubernetes](./Operations/30-cloud-and-kubernetes/) — where to run it, what
     each line of a Kubernetes file is for, networks and rights.
+- **[System Design](./SystemDesign/)** — arranging the pieces, from one program to
+  millions of users.
+  - [Architecture](./SystemDesign/31-architecture/) — a tidy monolith, when to split it,
+    events, and code that doesn't depend on its framework.
+  - [System Design](./SystemDesign/32-system-design/) — a method for 40 minutes, the
+    numbers worth knowing, and a URL shortener worked out from start to finish.
+- **[Projects](./Projects/)** — building something you can show.
+  - [Projects That Show What You Know](./Projects/33-projects/) — six projects with a
+    "done when" list, and a ticket shop with a test that checks your version.
+- **[Career](./Career/)** — getting hired.
+  - [Getting the Job](./Career/34-getting-the-job/) — an eight-week plan, résumé, coding
+    interviews, sixty backend questions, offers and the first weeks.
 - **[Languages](./Languages/)** — the same ideas outside JavaScript.
   - [One API, Five Languages](./Languages/18-one-api-five-languages/) — one small API in
     Node.js, Python, Go, Java and C#, checked by one shared test.

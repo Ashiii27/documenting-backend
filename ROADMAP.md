@@ -6,7 +6,7 @@ The order to learn things in, and how to know when you are ready to move on.
 (Git) comes early in the course even though its number is high, because it was
 added later. Follow the stages on this page and ignore gaps in the numbering.
 
-**Status:** ✅ written · 🚧 planned, no notes yet
+**Status:** ✅ written · 🚧 planned, no notes yet. All 34 topics are written.
 
 ## Where should I start?
 
@@ -122,8 +122,8 @@ a slow request without adding a new `console.log`.
 
 | # | Topic | Status |
 |---|---|---|
-| 31 | Architecture: monoliths, services, events | 🚧 |
-| 32 | System design | 🚧 |
+| 31 | [Architecture](./SystemDesign/31-architecture/): monoliths, services, events | ✅ |
+| 32 | [System Design](./SystemDesign/32-system-design/) | ✅ |
 
 **Move on when you can:** design a URL shortener out loud in 40 minutes, with
 numbers, and name the first thing that would break as it grows.
@@ -132,8 +132,12 @@ numbers, and name the first thing that would break as it grows.
 
 | # | Topic | Status |
 |---|---|---|
-| 33 | Projects that show what you know | 🚧 |
-| 34 | Interviews, résumé and job search | 🚧 |
+| 33 | [Projects That Show What You Know](./Projects/33-projects/) | ✅ |
+| 34 | [Getting the Job](./Career/34-getting-the-job/): interviews, résumé, applying | ✅ |
+
+**You're done when you can:** pass all 33 checks of the
+[ticket shop](./Projects/33-projects/tickets/) with your own code, in your own language,
+and explain what would happen if the server died at any line of it.
 
 ## The details most courses leave out
 
@@ -161,3 +165,7 @@ If you want to see all of it in a single codebase, read the
 [production-grade Express guide](./production-grade-expressjs-backend-guide.md)
 once you finish Stage 4. It builds one TypeScript API from `npm init` to
 deployment.
+
+If you would rather build it yourself, the
+[ticket shop](./Projects/33-projects/tickets/) describes an API and comes with a test
+that checks your version, whatever language you write it in.
