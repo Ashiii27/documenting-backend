@@ -1,94 +1,60 @@
 # 16. Connecting Database to Express
 
-> A route handler that talks to a database is the default shape of a beginner
-> Express app. This topic is about the next step: keeping that handler honest.
+> Up to now, everything was in one function: read the request, check it, SQL, rules, answer. It works. Then a second way to borrow a book is added, and somebody copies 40 lines.
+
+> **Verification:** all of it was run with Express 5.3, `pg` 8, zod 4 and PostgreSQL 17. The tests in [`examples/`](./examples/) pass, and they caught five faults that I planted.
 
 ## Notes
 
-| # | Note | Covers |
-|---|------|--------|
-| 01 | [MVC Pattern](./01-mvc-pattern.md) | Model / View / Controller, and what "View" means for a JSON API |
-| 02 | [Separating Routes → Controllers → Models](./02-routes-controllers-models.md) | the folder layout, wiring, dependency direction |
-| 03 | [Service Layer](./03-service-layer.md) | business logic, transactions, mapping DB errors to HTTP |
-| 04 | [Data Validation with Joi or Zod](./04-data-validation-zod-joi.md) | schema validation at the boundary, including the Express 5 trap |
+| # | Note | The thing courses forget |
+|---|---|---|
+| 1 | [MVC](./01-mvc-pattern.md) | what is the "V" if there's no web page? |
+| 2 | [Routes, controllers, models](./02-routes-controllers-models.md) | who may know whom? |
+| 3 | [The service layer](./03-service-layer.md) | one copy, 17 loans |
+| 4 | [Checking data](./04-data-validation-zod-joi.md) | an innocent `.partial()` that overwrites data |
 
-## Verification status
+**New to this?** Do the [databases](../../Database/) first. Then read these in order.
 
-The reference app in notes 02–04 **was written and run** in this environment:
+## The example: a library
 
-| Piece | Verified |
+One copy of "Dune". Three rules:
+
+1. A copy that's gone can't be borrowed.
+2. At most three books per person.
+3. Nobody has the same book twice.
+
+Sounds like an afternoon's work. But what happens if twenty people click on "borrow" at the same moment? That's exactly the kind of question that shows whether an app is built well.
+
+```mermaid
+flowchart LR
+  r["request"] --> a["routes<br/>HTTP"] --> v["validate<br/>is it readable?"] --> s["service<br/><b>the rules</b>"] --> m["repository<br/>SQL"] --> d[("PostgreSQL")]
+  class s good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+```
+
+| File | Knows |
 |---|---|
-| Express 5.3.0 + `pg` + real PostgreSQL 18.6 (PGlite over the wire protocol) | **Yes** |
-| All endpoints below (201/204/404/409/422 responses, `Location` header) | **Yes** |
-| Zod 4.6.7 validation, including query coercion | **Yes** |
-| Joi 18.3.1 comparison | **Yes** |
-| Express 5 `req.query` getter limitation | **Yes** — it bit us, see 04 |
+| [`loans.routes.mjs`](./examples/src/loans/loans.routes.mjs) | HTTP. No rules, no SQL |
+| [`validate.mjs`](./examples/src/validate.mjs) | what input may look like |
+| [`loans.service.mjs`](./examples/src/loans/loans.service.mjs) | **the rules.** No HTTP, no SQL |
+| [`loans.repository.mjs`](./examples/src/loans/loans.repository.mjs) | SQL. No rules |
+| [`errors.mjs`](./examples/src/errors.mjs) | which rule becomes which status code |
+| [`app.mjs`](./examples/src/app.mjs) | puts the parts together |
 
-Transcripts are real. Where a lesson depends on a database that could not run
-here (MongoDB, Prisma), the note links to
-[Database 15](../../Database/15-mongodb-mongoose/) or
-[15b](../../Database/15b-postgresql-prisma/) and says so.
+## Try it
 
-## The shape we are building towards
-
-```
-request
-   │
-   ▼
-┌─────────────┐   ┌──────────────┐   ┌─────────────┐   ┌──────────┐
-│   routes    │──►│ controllers  │──►│  services   │──►│  models  │
-│ (URL → fn)  │   │ (HTTP ⇄ data)│   │ (rules, tx) │   │ (SQL/ORM)│
-└─────────────┘   └──────────────┘   └─────────────┘   └──────────┘
-        ▲                                     │
-        │                                     ▼
-   middleware                            database
-   (auth, validation, errors)
+```console
+$ cd Express/16-database-to-express/examples
+$ docker compose up -d --wait        # PostgreSQL, only for your own computer
+$ npm ci
+$ npm test
+$ npm run wrong                      # how not to do it
+$ npm start -- --reset               # fresh tables, then the server
+$ curl -X POST -H 'content-type: application/json' -d '{"bookId":1,"memberId":1}' http://localhost:3000/loans
 ```
 
-Each layer knows only about the one below it. That single rule is what makes a
-database swappable and a service testable.
-
-## The app used throughout
-
-```
-src/
-├── app.mjs                     express app; no listen()
-├── server.mjs                  listen() + graceful shutdown
-├── errors.mjs                  HttpError, notFound, conflict, validationFailed
-├── db/
-│   ├── pool.mjs                pg Pool
-│   └── migrate.mjs             schema (tasks + task_events)
-├── schemas/
-│   └── task.schema.mjs         zod: create / update / list-query
-├── middleware/
-│   ├── validate.mjs            schema checking → req.validated
-│   └── error.mjs               404 + central error handler
-├── models/
-│   └── task.model.mjs          SQL only
-├── services/
-│   └── task.service.mjs        rules, transactions, DB error → domain error
-├── controllers/
-│   └── task.controller.mjs     req/res only
-└── routes/
-    └── task.routes.mjs         URL → controller
-```
-
-## Prerequisites
-
-- [10. Routing](../10-routing/), [11. Middleware](../11-middleware/),
-  [12. RESTful API Design](../12-restful-api-design/)
-- A database — follow [Database 15b](../../Database/15b-postgresql-prisma/03-setting-up-postgresql.md)
-  to get one running, or use the Prisma/Mongoose variants of the model layer
-- Node 18+ (top-level `await`, ESM)
-
-## Version notes
-
-- **Express 5.3.0.** Two breaking changes matter here: `req.query` is a
-  getter-only property (note 04), and async errors are forwarded automatically —
-  no more `try/catch` + `next(err)` boilerplate in every handler.
-- **Zod 4.6.7.** `err.errors` is now `err.issues`.
-- **`pg` 8.x.** De facto Postgres driver.
+`docker compose down -v` removes the database again.
 
 ---
 
-[← Express index](../README.md) · **Next:** [01. MVC Pattern](./01-mvc-pattern.md) →
+[← 15. MongoDB and Mongoose](../../Database/15-mongodb-mongoose/) · [Express](../README.md) · **Next:** [01. MVC](./01-mvc-pattern.md) →

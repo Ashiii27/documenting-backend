@@ -1,311 +1,178 @@
 # 04. Data Validation with Joi or Zod
 
-> Validate once, at the boundary, into a known-good object. Then never trust
-> the raw request again.
+> Somebody ticks off a task as done. Its priority jumps from "high" to "normal". Nobody has touched the priority, and there is no error anywhere.
 
-> **Verification:** Zod 4.6.7 and Joi 18.3.1 outputs below are from real runs,
-> and the middleware ran inside the Express 5.3.0 app in this topic.
+**New to this?** Read sections 1 to 4.
 
-## Where validation belongs
+## 1. Two different questions
 
-```
-HTTP request
-   │
-   ├─ body / query / params          ← untrusted, all strings for query
-   │
-   ▼
-validate(schema)                      ← ONE place: shape, types, unknown keys
-   │
-   ▼
-controller → service → model          ← trusted, already-shaped data
-   │
-   ▼
-database constraints                  ← last line of defence, under concurrency
-```
+| | Question | Where? | Answer |
+|---|---|---|---|
+| **Checking** | can I make sense of this? Is `bookId` a number? | at the door | `422` |
+| **Rule** | is it allowed right now? Is there a copy left? | [in the service](./03-service-layer.md) | `409` |
 
-Three layers, three jobs:
+The first needs only the request. The second needs to know what's in the database. If you mix them, you'll soon be asking the database whether a text is a number.
 
-| Layer | Answers |
-|---|---|
-| zod / joi at the boundary | "is this request well-formed?" → **422** |
-| schema / service rules | "is this request legal?" → **409**, **403** |
-| database constraints | "is this state possible under concurrent writers?" |
-
-Skipping the first layer means every later layer needs defensive checks.
-
-## Zod: the schemas
+## 2. Describe instead of checking
 
 ```js
-// src/schemas/task.schema.mjs
 import { z } from 'zod';
 
-const title = z.string().trim().min(1, 'title is required').max(120);
-const priority = z.enum(['low', 'normal', 'high']);
+const NewTask = z.strictObject({
+  title: z.string().trim().min(1, 'title is missing').max(200),
+  dueOn: z.iso.date().nullable().default(null),
+  priority: z.enum(['low', 'normal', 'high']).default('normal'),
+});
 
-// Defaults belong to create only. `.partial()` does NOT strip `.default()`,
-// so a partial schema built from this one would silently reset omitted fields.
-export const createTaskSchema = z.object({
-  title,
+const result = NewTask.safeParse(req.body);
+```
+
+`result.data` is a **new** object: spaces cut off, defaults filled in, and with only what's in the description. From here on, only use this one, and never `req.body` again.
+
+What you easily forget:
+
+| | |
+|---|---|
+| `.max(200)` | for **every** text and every list |
+| `.trim().min(1)` | in this order. Otherwise `"   "` is a valid name |
+| `z.iso.date()` | knows that there's no February 30 |
+| `z.int().max(2_147_483_647)` | larger numbers don't fit into an `int` in PostgreSQL: a 500 |
+| `strictObject` | unknown fields are an error. With `z.object`, they just disappear. A typing mistake (`titel`) is only noticed with `strict` |
+
+## 3. ⚠️ The trap with `.partial()`
+
+For changing, all fields are optional. There's a practical shortcut for this:
+
+```js
+const ChangeTask = NewTask.partial();              // ❌
+```
+
+And now the client sends `{ done: true }`. I tried it:
+
+```js
+z.object({
+  title: z.string(),
   done: z.boolean().default(false),
-  priority: priority.default('normal'),
-}).strict();
+  priority: z.enum(['low', 'normal']).default('normal'),
+}).partial().safeParse({ done: true }).data
 
-export const updateTaskSchema = z.object({
-  title: title.optional(),
-  done: z.boolean().optional(),
-  priority: priority.optional(),
-}).strict().refine((v) => Object.keys(v).length > 0, {
-  message: 'at least one field is required',
-});
+// { done: true, priority: 'normal' }              ← where does that come from?
+```
 
-export const listTaskQuerySchema = z.object({
-  limit:  z.coerce.number().int().min(1).max(100).default(20),
-  offset: z.coerce.number().int().min(0).default(0),
-  done:   z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
-  sort:   z.enum(['id', 'title', 'created_at']).default('id'),
-  order:  z.enum(['asc', 'desc']).default('asc'),
+`.partial()` makes the fields optional, but **the defaults stay**. Each change therefore overwrites the priority. No error, just data that quietly gets worse.
+
+```mermaid
+flowchart LR
+  a["PATCH<br/>{ done: true }"] --> b[".partial() with<br/>defaults"] --> c["{ done: true,<br/>priority: 'normal' }"] --> d["'high' is<br/>overwritten"]
+  a --> e["without<br/>defaults"] --> f["{ done: true }"] --> g["only done<br/>changes"]
+  class d bad
+  class g good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
+So: put the fields **without** defaults in one place, and add the defaults only for creating:
+
+```js
+const fields = {
+  title: z.string().trim().min(1).max(200),
+  done: z.boolean(),
+  priority: z.enum(['low', 'normal', 'high']),
+};
+const ChangeTask = z.strictObject(fields).partial()
+  .refine((v) => Object.keys(v).length > 0, 'send at least one field');
+const NewTask = z.strictObject({
+  ...fields,
+  done: fields.done.default(false),
+  priority: fields.priority.default('normal'),
 });
 ```
 
-Three decisions in there, each of which fixes a real bug:
+And a test that changes one field and checks that all the others are **the same**.
 
-**1. `.strict()`** — unknown keys are rejected instead of silently dropped.
-A client sending `{ tittle: "typo" }` gets an error instead of a mysterious 422
-from the database about a missing column.
-
-**2. Separate create/update schemas** — `createTaskSchema.partial()` looks
-tempting:
+## 4. Once for all routes
 
 ```js
-// ✗ the trap
-export const updateTaskSchema = createTaskSchema.partial();
-```
-
-`partial()` makes fields optional but **keeps their defaults**. So
-`PATCH {"done": true}` parses to `{ done: true, priority: 'normal' }` and
-silently resets `priority`. This exact bug appeared in this app: a task created
-with `priority: 'high'` came back as `'normal'` after a one-field PATCH. The
-fix is the explicit update schema above, where defaults do not exist.
-
-**3. `.coerce` on query strings** — query values are always strings.
-`?limit=50` arrives as `"50"`; `z.coerce.number()` turns it into `50` so the
-model can pass it to Postgres as a number.
-
-## The middleware
-
-```js
-// src/middleware/validate.mjs
-import { validationFailed } from '../errors.mjs';
-
 export const validate = (schemas) => (req, res, next) => {
-  req.validated = {};
-  for (const [source, schema] of Object.entries(schemas)) {
-    const result = schema.safeParse(req[source] ?? {});
-    if (!result.success) {
-      return next(validationFailed(result.error.issues.map((i) => ({
-        source,
-        field: i.path.join('.') || '(root)',
-        message: i.message,
-      }))));
-    }
-    req.validated[source] = result.data;
+  req.input = {};
+  for (const [part, schema] of Object.entries(schemas)) {
+    const result = schema.safeParse(req[part] ?? {});
+    if (!result.success) throw new InputError(result.error.issues);
+    req.input[part] = result.data;
   }
   next();
 };
+
+router.get('/:id', validate({ params: Id }), …);
+router.post('/', validate({ body: NewLoan }), …);
 ```
 
-### ⚠️ Express 5: you cannot assign to `req.query`
-
-The first version of this middleware wrote the parsed result back:
-
-```js
-req[source] = result.data;    // ✗ throws for query in Express 5
-```
+The result goes into `req.input`. Why not back into `req.query`? Because Express 5 doesn't allow it:
 
 ```
 TypeError: Cannot set property query of #<IncomingMessage> which has only a getter
 ```
 
-In Express 5, `req.query` (and `req.params`) are **getter-only properties** —
-parsed lazily from the URL. Assigning throws, and because the throw happened
-inside a promise, it surfaced as a `500 internal server error` with only a log
-line to explain it.
+(`req.body` and `req.params` can be overwritten. But a name of your own shows at once that this has been checked.)
 
-Three ways out:
-
-| Approach | Consequence |
-|---|---|
-| store elsewhere (`req.validated.query`) | ✅ explicit, no global mutation — **used here** |
-| `Object.defineProperty(req, 'query', { value: parsed })` | works, but shadows framework behaviour |
-| validate and use the returned value in the handler | no mutation at all; most explicit |
-
-`req.body` is still writable, which is why `req.body = parsed` appears in older
-tutorials. Do not mix conventions; put everything in one place.
-
-## What the errors look like
-
-Zod 4 uses `issues` (not `errors`), each with `code`, `path`, `message`.
-
-Measured, for `{ title: '', done: 'yes', priority: 'urgent', extra: 1 }`:
-
-```
-title: title is required
-done: expected boolean, received string
-priority: Invalid option: expected one of "low"|"normal"|"high"
-(root): Unrecognized key: "extra"
-```
-
-The `"(root)"` path is how `.strict()` reports unknown keys; `i.path.join('.')`
-gives `''`, hence the `|| '(root)'` in the middleware.
-
-HTTP response from the running app:
+The answer names all mistakes at once, so that a website can mark the right fields:
 
 ```json
-{
-  "error": "validation failed",
-  "details": [
-    { "source": "body", "field": "title", "message": "title is required" },
-    { "source": "body", "field": "priority", "message": "Invalid option: expected one of \"low\"|\"normal\"|\"high\"" },
-    { "source": "body", "field": "(root)", "message": "Unrecognized key: \"extra\"" }
-  ]
-}
+{ "code": "invalid", "fields": [
+  { "name": "bookId", "problem": "Invalid input: expected number, received string" },
+  { "name": "dueOn", "problem": "Unrecognized key: \"dueOn\"" }
+] }
 ```
 
-With `422 Unprocessable Content` — the request was syntactically fine (that would
-be 400) but semantically invalid.
+⚠️ Don't send back the **values**. Somebody's password would end up in the log of whoever writes down error messages.
 
-### Query coercion, measured
+## 5. Texts that become numbers
 
-```
-in : { limit: '50', done: 'true', sort: 'title' }
-out: { limit: 50, offset: 0, done: true, sort: 'title' }
-```
+In the address, everything is text. `z.coerce.number()` converts it. In JSON, on the other hand, there are real numbers. There, be strict: `z.int()`, not `z.coerce`. Otherwise, `true` becomes 1, `null` becomes 0, and `""` as well.
 
-Note `offset: 0` appeared from the default and `done` became an actual boolean —
-the model then receives numbers and booleans, not strings.
+And `z.coerce.boolean()` turns `"false"` into `true`. Better: `z.enum(['true', 'false']).transform((v) => v === 'true')`.
 
-Failure mode, measured:
+## 6. Zod, Joi, or something else?
 
-```
-limit: Too big: expected number to be <=100
-```
-
-```bash
-curl 'localhost:3500/api/v1/tasks?limit=1000'
-# 422 {"error":"validation failed","details":[{"source":"query","field":"limit",…}]}
-```
-
-Without the upper bound, `?limit=1000000` is a cheap denial of service against
-your database.
-
-## Joi, for comparison
-
-The same rules in Joi 18:
-
-```js
-import Joi from 'joi';
-
-export const createTaskSchema = Joi.object({
-  title: Joi.string().trim().min(1).max(120).required(),
-  done: Joi.boolean().default(false),
-  priority: Joi.string().valid('low', 'normal', 'high').default('normal'),
-}).unknown(false);
-
-// usage — note abortEarly:false or you only see the first error
-const { error, value } = createTaskSchema.validate(req.body, {
-  abortEarly: false,
-  stripUnknown: false,
-});
-if (error) {
-  const details = error.details.map((d) => ({ field: d.path.join('.'), message: d.message, type: d.type }));
-}
-```
-
-Measured output for the same bad input:
-
-```
-"title" is not allowed to be empty        (type: string.empty)
-"done" must be a boolean                  (type: boolean.base)
-"priority" must be one of [low, normal, high]   (type: any.only)
-"extra" is not allowed                    (type: object.unknown)
-```
-
-## Zod vs Joi
-
-| | Zod 4 | Joi 18 |
+| | Good | Consider |
 |---|---|---|
-| Typing | infers TS types from the schema (`z.infer`) | needs `@types` / manual types |
-| Result | `{ success, data | error }` (`safeParse`) | `{ error, value }` |
-| Errors | `issues[]` with `path` (array) | `details[]` with `path` (array) and `type` (stable code) |
-| Coercion | explicit `.coerce.*` | implicit (`convert: true` default) |
-| Unknown keys | `.strict()` rejects / default strips | `.unknown(false)` rejects / `stripUnknown` |
-| Defaults | `.default()` | `.default()` |
-| Ecosystem | React forms, tRPC, OpenAPI, Next | Express-era codebases, older backends |
-| Error codes | `code` strings (`too_small`, `invalid_type`) | `type` strings (`string.empty`, `boolean.base`) |
+| **zod** | TypeScript knows the types from the description | the usual choice today |
+| **Joi** | old, solid, very many rules | converts by itself: `"5"` becomes `5`, `"true"` becomes `true`. Switch it off with `convert: false` |
+| **Ajv** with JSON Schema | very fast, the description can also be used in OpenAPI | harder to read. Included in Fastify |
 
-Both are fine. Zod if you have any TypeScript in the project; Joi if you are
-joining a codebase that already uses it. Do not run both.
+If your project has one, stay with it. The mistakes from above are possible with all of them.
 
-## Validating params too
+With Joi, also set `abortEarly: false`. Otherwise you only get the first mistake, and people have to correct their form five times.
 
-```js
-const idSchema = z.object({ id: z.coerce.number().int().positive() });
+## 7. Also check what doesn't come from visitors (For later)
 
-router.get('/tasks/:id', validate({ params: idSchema }), TaskController.show);
-```
+- **Settings** at the start. [Topic 9](../../Foundations/09-essential-dev-tools/).
+- **Answers from other services.** Their format changes one day, and nobody tells you. If you check them, you'll see "the payment service sends something strange", instead of an `undefined` three files further on.
+- **Jobs in a queue.** They may be from the version of yesterday.
 
-Without this, `/tasks/abc` reaches `Number('abc')` → `NaN` → a Postgres error →
-a 500. With it, the client gets a 400/422 that says what is wrong. In the
-reference app, `Number(req.params.id)` is still used directly — a deliberate
-simplification, and the first thing to fix when copying it.
+## In your language
 
-## Three validation rules that save debugging time
+| | | The same trap? |
+|---|---|---|
+| Python | Pydantic. `model_dump(exclude_unset=True)` for changes | yes! Without `exclude_unset`, all defaults are in it |
+| Go | `encoding/json` + `validator`. For changes, pointers (`*string`), to tell "missing" from "empty" | yes: a missing number is 0 |
+| Java | `@Valid`, `@NotBlank`, `@Size` | yes: missing becomes `null` |
+| C# | `[Required]`, FluentValidation | yes: missing becomes `null` or 0 |
 
-1. **Validate everything that enters.** body, query, params, and any field you
-   read from `req` (headers included, if you act on them).
-2. **Parse, don't check.** Use the schema's *output*, never the original `req.body`.
-   That is what gives you coercion, trimming, and casting for free.
-3. **Keep messages user-facing.** `"title is required"` beats
-   `"String must contain at least 1 character(s)"`.
-
-## Pitfalls
-
-- **`.partial()` keeping defaults** — the bug that started this note. Write the
-  update schema by hand.
-- **Assigning `req.query` in Express 5** — getter-only, throws a 500.
-- **`abortEarly: true` (Joi default)** — you see one error at a time; clients fix
-  them one round trip each.
-- **No upper bound on `limit`** — a free DoS.
-- **`stripUnknown` / non-strict schemas** — typos vanish silently:
-  `{ tittle: 'x' }` becomes `{}` and the database says "title is null".
-- **Validating, then using `req.body` anyway** — you validated one object and
-  used another.
-- **Trusting validation for uniqueness** — that needs the database
-  ([03](./03-service-layer.md)).
-- **Leaking the raw zod issue object** to clients — it can include input values.
+"Not sent" and "sent as empty" look the same in most languages. For creating, it doesn't matter. For changing, it's exactly the bug from the beginning.
 
 ## Cheat sheet
 
 ```
-zod     z.object({ ... }).strict()
-        z.string().trim().min(1).max(120) · z.enum([...]) · z.coerce.number().int()
-        .default() · .optional() · .refine(fn, { message })
-        safeParse → { success, data } | { success:false, error.issues[] }
-
-joi     Joi.object({...}).unknown(false).validate(input, { abortEarly:false })
-        error.details[] → { path, message, type }
-
-middleware  req.validated[source] = result.data      ← NOT req.query (Express 5)
-
-errors  422 Unprocessable Content (+ details[] with field + message)
-        express 5: req.query / req.params are getter-only
-
-traps   .partial() keeps .default()      → separate update schema
-        no max on limit                  → cap it
-        non-strict schema                → typo becomes "{}"
-        Number(req.params.id) unvalidated → NaN → 500
+checking: can I read it? → 422     rule: is it allowed now? → 409
+z.strictObject({…}), .max() everywhere
+use result.data, never req.body again
+.partial() keeps the defaults!     defaults only for creating
+z.coerce only for addresses, not for JSON
+all mistakes at once, without the values
+req.query can't be overwritten     → req.input
 ```
 
 ---
 
-[← 03. Service Layer](./03-service-layer.md) · [16 index](./README.md) · [Express index](../README.md) →
+[← 03. The service layer](./03-service-layer.md) · [16 index](./README.md) · **Next topic:** [22. Databases in depth](../../Database/22-databases-in-depth/) →

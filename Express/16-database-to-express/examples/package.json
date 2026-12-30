@@ -1,0 +1,12 @@
+{
+  "name": "library-api",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test",
+    "wrong": "node wrong.mjs"
+  },
+  "dependencies": { "express": "^5.3.0", "pg": "^8.16.0", "zod": "^4.6.0" }
+}
