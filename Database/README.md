@@ -14,6 +14,7 @@ store something and get it back later.
 | 14 | Data Persistence Concepts | [`14-data-persistence-concepts/`](./14-data-persistence-concepts/) | Complete |
 | 15 | MongoDB + Mongoose (NoSQL path) | [`15-mongodb-mongoose/`](./15-mongodb-mongoose/) | Complete |
 | 15b | PostgreSQL + Prisma (SQL path) | [`15b-postgresql-prisma/`](./15b-postgresql-prisma/) | Complete |
+| 22 | Databases in Depth (after either path) | [`22-databases-in-depth/`](./22-databases-in-depth/) | Complete |
 
 The final piece — wiring a database into an Express app (MVC, controllers,
 services, validation) — lives in the Express section because it is a web-layer

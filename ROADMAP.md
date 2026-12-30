@@ -57,7 +57,7 @@ the output order of a script that mixes `setTimeout`, a promise and plain code.
 | 11 | [Middleware](./Express/11-middleware/) | ✅ |
 | 12 | [RESTful API Design](./Express/12-restful-api-design/) | ✅ |
 | 13 | [Calling and Debugging Your API](./Express/13-calling-and-debugging-your-api/) | ✅ |
-| 18 | One API, many languages (Node, Python, Go, Java, C#) | 🚧 |
+| 18 | [One API, Five Languages](./Languages/18-one-api-five-languages/) (Node, Python, Go, Java, C#) | ✅ |
 
 **Move on when you can:** design the URLs and status codes for a library system on
 paper, then build it, and defend why each error returns the code it does.
@@ -70,7 +70,7 @@ paper, then build it, and defend why each error returns the code it does.
 | 15b | [PostgreSQL + Prisma](./Database/15b-postgresql-prisma/) (do this one first) | ✅ |
 | 15 | [MongoDB + Mongoose](./Database/15-mongodb-mongoose/) | ✅ |
 | 16 | [Connecting Database to Express](./Express/16-database-to-express/) | ✅ |
-| 22 | Databases in depth: query plans, isolation, locking, pooling, safe migrations | 🚧 |
+| 22 | [Databases in Depth](./Database/22-databases-in-depth/): query plans, isolation, locking, pooling, safe migrations | ✅ |
 
 **Move on when you can:** explain how two people can buy the last ticket at the
 same moment, reproduce it, and fix it.
@@ -143,16 +143,16 @@ come after, and where this course answers them.
 | Question | Topic |
 |---|---|
 | The payment succeeded but the response was lost. Is it safe to retry? | 25 |
-| Why does the API freeze when the database pool runs out? | 22, 25 |
-| Why did adding a column lock the whole table? | 22 |
-| Two requests update the same row. Who wins? | 22 |
-| Why does page 5,000 load so much slower than page 1? | 22 |
+| Why does the API freeze when the database pool runs out? | [22](./Database/22-databases-in-depth/04-connection-pools.md), 25 |
+| Why did adding a column lock the whole table? | [22](./Database/22-databases-in-depth/05-changing-tables-safely.md) |
+| Two requests update the same row. Who wins? | [22](./Database/22-databases-in-depth/02-transactions-and-isolation.md) |
+| Why does page 5,000 load so much slower than page 1? | [22](./Database/22-databases-in-depth/01-indexes-and-query-plans.md) |
 | What happens to running requests when you deploy? | 28 |
 | A popular cache key just expired. Why did the database fall over? | 23 |
 | The job ran twice. Was that a bug? | 24 |
 | How do you log a user out when the token is still valid? | 19 |
-| Why is money stored as an integer and not a float? | 22 |
-| Which time zone do you store? | 22 |
+| Why is money stored as an integer and not a float? | [22](./Database/22-databases-in-depth/06-column-types-that-bite.md) |
+| Which time zone do you store? | [22](./Database/22-databases-in-depth/06-column-types-that-bite.md) |
 | How do you find one failed request among millions? | 29 |
 
 ## The one-project path

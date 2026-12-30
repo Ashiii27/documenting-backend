@@ -94,6 +94,12 @@ note says that too.
   - [PostgreSQL + Prisma](./Database/15b-postgresql-prisma/) — SQL basics,
     tables/relationships/joins, setup, Prisma schema & migrations, and CRUD with
     Prisma Client.
+  - [Databases in Depth](./Database/22-databases-in-depth/) — query plans and indexes,
+    isolation levels, locks and deadlocks, connection pools, safe migrations, and column
+    types that cause trouble later.
+- **[Languages](./Languages/)** — the same ideas outside JavaScript.
+  - [One API, Five Languages](./Languages/18-one-api-five-languages/) — one small API in
+    Node.js, Python, Go, Java and C#, checked by one shared test.
 - **[npm](./npm/)** — package management, kept in its own folder since it isn't a
   Foundation or a language topic.
   - [npm / yarn / pnpm](./npm/01-what-is-npm-yarn-pnpm.md) — what a package
