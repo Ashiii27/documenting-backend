@@ -34,6 +34,14 @@ jobs:
         working-directory: Testing/21-testing/examples/node
       - run: node --test
         working-directory: Operations/28-docker-cicd-deployment/examples
+      - name: Run the acceptance test against the ticket shop
+        run: |
+          PORT=4001 node server.mjs &
+          timeout 30 sh -c 'until curl -sf http://localhost:4001/health; do sleep 0.5; done'
+          python3 acceptance_test.py http://localhost:4001
+        working-directory: Projects/33-projects/tickets
+      - run: node boundaries.mjs shop
+        working-directory: SystemDesign/31-architecture/examples
 
   go:
     runs-on: ubuntu-latest
