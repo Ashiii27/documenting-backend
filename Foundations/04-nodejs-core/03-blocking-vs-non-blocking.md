@@ -1,363 +1,218 @@
 # Blocking vs Non-blocking (Sync vs Async)
 
-## 1. The definitions, stated precisely
+> One user asks for a big report. For half a second, **nobody** gets an answer: no login, no home page, not even the health check. How can one person stop a whole server?
 
-| Term | Means | Node's problem with it |
+> **Verification:** all outputs come from the programs in [`examples/`](./examples/), run with Node.js 26.15, Python 3.14 and Go 1.27. Your times will differ. Look at the
+> difference between the lines.
+
+**New to this?** Read sections 1 to 4, and section 8. The rest is **for later**.
+
+## 1. Waiting and working aren't the same
+
+Making tea takes five minutes. But **you** only work for twenty seconds. The rest is waiting for the water, and you can do something else.
+
+Peeling potatoes takes five minutes as well. But there, you're busy the whole time.
+
+Programs have the same two kinds of "slow":
+
+| | Waiting | Working |
 |---|---|---|
-| **Blocking** | the calling thread cannot do anything else until the operation finishes | your JS has one thread, so *all* requests stop |
-| **Non-blocking** | the call returns immediately; completion arrives later via callback/promise/event | none — this is the design |
-| **Synchronous** | control returns only after the result is ready (usually *is* blocking) | |
-| **Asynchronous** | control returns immediately, result arrives later (usually non-blocking) | |
+| Examples | database, network, reading a file | sorting a huge list, making a picture smaller, hashing a password |
+| The processor | has nothing to do | is at 100 % |
+| In Node | **no problem**, thousands at once | **stops everybody** |
 
-Sync/async describes the **API contract**; blocking/non-blocking describes the
-**thread's behaviour**. They usually travel together (`readFileSync` is sync and
-blocking; `readFile` is async and non-blocking), but not always: `await` on an
-already-resolved promise is asynchronous yet never blocks the thread.
+This is the most important table in the whole topic. When something is slow, first ask: is it waiting or working?
 
-And the distinction people conflate most:
+## 2. See it happen
 
-- **Concurrency** = many tasks in flight, interleaved on one thread. Node gives
-  you this for free.
-- **Parallelism** = tasks executing *simultaneously* on multiple cores. Node
-  needs `worker_threads` / `cluster` / multiple processes for this.
+[`blocked.mjs`](./examples/blocked.mjs) is a server with two slow addresses. `/wait` waits for 500 ms, as if for a database. `/calculate` calculates for 500 ms. While one person uses them, another asks for `/health`, which does nothing at all:
 
-## 2. Why blocking is fatal in Node
-
-A blocking call doesn't slow *one* request — it freezes the entire process:
-
-```
-Single thread, blocking read (10ms):
-  req A: [────10ms read────][response]
-  req B:                     [────10ms read────][response]   queued behind A
-  req C:                                        ...          queued
-
-Single thread, non-blocking:
-  req A: [start]… (loop free) …[data!][response]
-  req B:    [start]… (loop free) …[data!][response]
-  req C:       [start]…            …[data!][response]      all in flight
+```console
+$ node blocked.mjs
+while somebody asks for /wait       /health takes 77 ms
+while somebody asks for /calculate  /health takes 538 ms
 ```
 
-With a 10ms blocking operation and 100 requests/second arriving, you can serve 100
-requests/second at absolute best, and latency becomes queue time. With 1000 rps
-you simply cannot keep up — the queue grows without bound and latency explodes.
-There is no thread to switch to; the loop is not running, so **no timers fire, no
-other I/O completes, health checks time out, and the load balancer marks the pod
-unhealthy.**
+While it waits, the server has time for others. While it calculates, the second person stands in line, although their request needs nothing.
 
-## 3. The API pairs you must know
-
-Every blocking call has an async sibling. Use the async one on any request path.
-
-```js
-const fs = require('node:fs');
-const fsp = require('node:fs/promises');
-
-
-fs.readFileSync('a.txt', 'utf8');         // ❌ blocks
-await fsp.readFile('a.txt', 'utf8');      // ✅
-fs.writeFileSync('a.txt', 'x');           // ❌
-await fsp.writeFile('a.txt', 'x');        // ✅
-fs.readdirSync('dir');                    // ❌
-await fsp.readdir('dir');                 // ✅
-fs.existsSync('f');                       // ❌ (and racy anyway — see §8 is here)
-await fsp.access('f').then(() => true, () => false);  // ✅
+```mermaid
+sequenceDiagram
+  participant A as Report
+  participant N as Your one thread
+  participant B as Health check
+  A->>N: /calculate
+  Note over N: calculating…
+  B->>N: /health
+  Note over N: still calculating…
+  Note over N: still calculating…
+  N-->>A: here's your report
+  N-->>B: ok (half a second late)
 ```
 
-| Blocking | Non-blocking | Notes |
+Now imagine that the load balancer asks `/health` every few seconds. It gets no answer, decides that your server is dead, and restarts it. In the middle of the report.
+
+## 3. The same in other languages
+
+```console
+$ python3 blocked.py
+while somebody asks for /wait                   /health takes 2 ms
+while somebody asks for /calculate              /health takes 451 ms
+while somebody asks for /calculate in a thread  /health takes 8 ms
+$ go run blocked.go
+while somebody asks for /wait       /health takes 35 ms
+while somebody asks for /calculate  /health takes 6 ms
+```
+
+Python's `asyncio` has the same weakness. Go doesn't: the system divides the processor between them, and the second person hardly notices.
+
+| Language | A long calculation stops others? | What to do |
 |---|---|---|
-| `fs.*Sync` | `fs.*` (cb) / `fs/promises.*` | the big one |
-| `crypto.pbkdf2Sync` | `crypto.pbkdf2` | password hashing — a classic blocker |
-| `crypto.randomBytes(n)` (no callback = sync) | `crypto.randomBytes(n, cb)` | the same function either way |
-| `zlib.gzipSync` | `zlib.gzip` | compression |
-| `dns.lookupSync` — doesn't exist | `dns.lookup` / `dns.promises.lookup` | lookup uses the thread pool; `dns.resolve*` does not |
-| `child_process.execSync` | `exec` / `spawn` | |
-| `bcrypt.hashSync` (native) | `bcrypt.hash` | very common bottleneck |
-| `JSON.parse` on 100 MB | streams / `stream-json` | JS-level CPU, no async version |
-| `require()` of a huge module | dynamic `import()` | startup cost |
+| Node.js | **yes** | a worker, or another process |
+| Python, `asyncio` (FastAPI with `async def`) | **yes** | `await asyncio.to_thread(…)`, or another process |
+| Python, FastAPI with a plain `def` | hardly. It gets its own thread | nothing, up to a point |
+| Go | no | nothing, until all cores are busy |
+| Java, C# | no, each request has its own thread | don't use up all threads |
 
-`fs.existsSync` deserves its own warning: besides blocking, checking then acting is
-a **time-of-check/time-of-use race**. Just attempt the operation and handle `ENOENT`.
+A trap in FastAPI that many people fall into: writing `async def` and then using a library that blocks, such as `requests` or `time.sleep`. That stops everybody. Either use a library made for `await`, or write a plain `def`.
 
-## 4. Measured: sync vs async in the open
+## 4. How you block by accident
 
-This is a real run (Node v22) reading a 20 MB file:
+You'd never write a loop that runs for 500 ms on purpose. These do the same, and look harmless:
 
-```js
-import fs from 'node:fs';
-import { performance } from 'node:perf_hooks';
+| Harmless looking | Better |
+|---|---|
+| **anything ending in `Sync`**: `readFileSync`, `execSync`, `gzipSync` | the version without `Sync`, with `await` |
+| `bcrypt.hashSync(password, 12)` | `await bcrypt.hash(password, 12)` |
+| `JSON.parse` of 100 MB | don't accept bodies that big. [Streams](../../BeyondREST/27-graphql-and-grpc/) for the rest |
+| `.sort()` or `.map()` on 500,000 rows | let the database do it: `ORDER BY … LIMIT 50` |
+| a complicated regular expression on a user's text | limit the length first. Some of them can [hang for minutes](../../Security/20-api-security/04-limits-and-abuse.md) |
+| `console.log` of a huge object, for every request | log less |
 
-let start = performance.now();
-fs.readFileSync('big.dat');
-console.log(`readFileSync   : ${(performance.now() - start).toFixed(1)}ms — caller waited`);
+**`Sync` isn't always wrong.** When the program starts, there's nobody to keep waiting. Reading the config with `readFileSync` is fine there. In a small script as well. The question is only: **is somebody else waiting right now?**
 
-start = performance.now();
-fs.readFile('big.dat', () => {
-  console.log(`readFile       : callback after ${(performance.now() - start).toFixed(1)}ms`);
-});
-console.log(`readFile       : returned in ${(performance.now() - start).toFixed(2)}ms — sync code continued`);
-```
-
-```
-readFileSync   : 10.6ms — caller waited
-readFile       : returned in 0.33ms — sync code continued immediately
-readFile       : callback after 316.5ms
-```
-
-Note the third line: 316 ms. Why so much longer than 10.6 ms? Because the script
-then blocked the loop for 300 ms with a `while` loop — and **the async read's
-callback had to wait for the loop**.
-
-## 5. The lesson inside that number: async I/O does not save a blocked loop
+**And `await` doesn't help here.** This is the most common misunderstanding:
 
 ```js
-let ticks = 0;
-const interval = setInterval(() => ticks++, 10);   // should fire ~35x in 350ms
-
-const end = performance.now() + 300;
-while (performance.now() < end) {}                 // block for 300ms
-
-// observed: the 10ms interval fired 5 times, not ~35
+async function report() {
+  return calculate(500);       // still blocks! "async" doesn't move it anywhere
+}
+await report();
 ```
 
-So: non-blocking I/O keeps *I/O* from blocking you. It does nothing about
-**CPU-bound work**, which is the other half of the problem:
+`await` means "wait for something that happens elsewhere". A calculation doesn't happen elsewhere. It happens right here.
+
+## 5. How to notice it (For later)
+
+You can measure how late your thread is:
 
 ```js
-JSON.parse(hugeString);                 // blocks
-arr.sort((a, b) => a.id - b.id);        // blocks (for big arrays)
-crypto.pbkdf2Sync(...);                 // blocks
-while (…) {}                            // blocks
-/regex-with-catastrophic-backtracking/ // blocks — and can hang forever
-largeArray.map(expensiveFn)             // blocks
-string.replace on a 50MB string         // blocks
-```
-
-Rule of thumb: any single synchronous operation that can exceed ~10–50 ms on your
-request path is a production incident waiting for load. Measure it, don't guess.
-
-## 6. Detecting a blocked loop
-
-```js
-// 1. Event-loop lag — the definitive signal. Healthy: single-digit ms.
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-const h = monitorEventLoopDelay({ resolution: 10 });
-h.enable();
+
+const delay = monitorEventLoopDelay({ resolution: 10 });
+delay.enable();
 setInterval(() => {
-  // export h.max / h.percentile(99) to your monitoring
-  h.reset();
+  console.log(`longest delay: ${(delay.max / 1e6).toFixed(0)} ms`);   // it counts in nanoseconds
+  delay.reset();
 }, 10_000).unref();
 ```
 
-Observed after blocking the loop for 200 ms:
+I blocked the thread for 200 ms, and it said `215 ms`. A healthy server stays below 20 or so. Above 100, something is blocking.
 
-```
-max lag: 209ms | p99: 209ms
-```
+To find out **what**, start your app with `node --cpu-prof app.js`, use it for a while and stop it. You'll get a file that you can open in Chrome's developer tools, under *Performance*. The widest bar is the culprit.
 
-Anything over ~100 ms means the loop was stuck. Correlate lag spikes with
-deployments, traffic, and specific endpoints.
+## 6. When you really have to calculate (For later)
 
-```bash
-# 2. Profiling
-node --prof app.js && node --prof-process isolate-*.log > profile.txt
-node --cpu-prof app.js             # writes a .cpuprofile for Chrome DevTools
+In this order:
 
-# 3. Higher-level
-npx clinic doctor -- node app.js   # event loop + CPU + memory diagnosis
-npx autocannon -c 50 -d 10 http://localhost:3000/   # load test, watch latency
+1. **Don't.** Can the database do it? Can you store the result and use it again?
+2. **Not now.** Put it in a queue, answer `202`, and let another program do it. That's the usual way for reports, videos and PDFs: [topic 24](../../Production/24-background-jobs-and-queues/).
+3. **Not on this thread.** A **worker** is a second thread with its own memory:
 
-# 4. The crude but effective detector: log durations
-const t = performance.now();
-somethingSuspicious();
-if (performance.now() - t > 50) logger.warn({ op: 'x', ms: performance.now() - t }, 'slow sync op');
+```console
+$ node worker.mjs
+main thread   25997 primes in 711 ms   others had to wait up to 715 ms
+in a worker   25997 primes in 739 ms   others had to wait up to 29 ms
 ```
 
-## 7. The thread pool (and why 4 matters)
+The worker isn't faster. It's even slower, because it has to start first. But nobody else notices. That's the point.
 
-Some "async" APIs are not event-loop magic — they run on a **libuv thread pool
-whose default size is 4**.
+Starting one takes time, so don't create a new one for each request. The package `piscina` keeps a few ready.
 
-Operations that use the pool:
+## 7. The four helpers (For later)
 
-- **File I/O** (`fs.*` async versions)
-- **DNS** — `dns.lookup` (which calls the OS `getaddrinfo`); *not*
-  `dns.resolve*`, which uses c-ares on the network directly
-- **`crypto`** — `pbkdf2`, `scrypt`, `randomBytes`, and most async signing
-- **`zlib`** — gzip/brotli compression
+Some work can't be done by simply waiting for the system. For those, Node has four extra threads. They look after **files, `dns.lookup`, password hashing and other heavy `crypto`, and compression**. (Network and databases don't need them.)
 
-Everything else (TCP/UDP sockets, `http`, `net`, pipes, timers) is genuinely
-non-blocking at the OS level (epoll/kqueue/IOCP) and doesn't need a thread.
+What happens with eight passwords at once?
 
-```bash
-UV_THREADPOOL_SIZE=4 node app.js     # default; max useful ≈ CPU count for CPU work
+```console
+$ node pool.mjs
+helpers: 4 (normal)   finished after 1093, 1396, 1414, 1569, 1956, 2219, 2307, 2355 ms
+$ UV_THREADPOOL_SIZE=1 node pool.mjs
+helpers: 1   finished after 698, 1231, 1842, 2294, 2696, 3067, 3457, 3856 ms
 ```
 
-**Starvation** is the failure mode: 5 concurrent `pbkdf2` calls with a pool of 4
-means the 5th waits for a free thread. Under load, this looks exactly like "the
-loop is slow" but with a different fix.
+With four helpers, the first four finish at about the same time, and then the next four. With one helper, they go one after the other.
 
-Measured (8 concurrent 20 MB reads, 2-core sandbox, page-cached):
+This explains a strange kind of slowness: twenty people log in at the same moment, and suddenly **reading a file** is slow. They're all waiting for the same four helpers.
 
-```
-UV_THREADPOOL_SIZE=1 → 128ms
-UV_THREADPOOL_SIZE=4 →  51ms
-UV_THREADPOOL_SIZE=8 →  66ms
-```
+You can have more: `UV_THREADPOOL_SIZE=8 node app.js`. Set it when you start, not in the code. But for calculations, more helpers than processor cores don't help.
 
-Pool = 1 serialises everything; pool = 4 parallelises. Going to 8 didn't help
-because there are only 2 cores here and the reads were CPU-cheap — **raising the
-pool only helps when the work is actually I/O-bound.**
+## 8. The opposite mistake: waiting one after the other
 
-Two pitfalls:
-
-1. `process.env.UV_THREADPOOL_SIZE` must be set **before the pool is first used**
-   — in practice, at process start (`UV_THREADPOOL_SIZE=8 node app.js`, or in your
-   Dockerfile's `ENV`). Setting it inside your code often does nothing.
-2. Raising it isn't free: each thread has memory overhead and CPU contention grows.
-   For CPU-heavy crypto work, the answer is usually "fewer, cheaper operations"
-   (lower bcrypt rounds, caching, a dedicated service) not a bigger pool.
-
-## 8. Async patterns, and the trap in `await` loops
+If waiting costs nothing, do it at the same time:
 
 ```js
-// Callback (old, error-first)
-fs.readFile('a.txt', 'utf8', (err, data) => {
-  if (err) return handle(err);
-  use(data);
-});
+// 300 ms: each one waits for the one before
+const user   = await getUser();
+const orders = await getOrders();
+const news   = await getNews();
 
-// Promise
-fs.promises.readFile('a.txt', 'utf8').then(use).catch(handle);
-
-// async/await — same promise, readable
-try {
-  const data = await fs.promises.readFile('a.txt', 'utf8');
-  use(data);
-} catch (err) { handle(err); }
+// 100 ms: all three at once
+const [user, orders, news] = await Promise.all([getUser(), getOrders(), getNews()]);
 ```
 
-The performance trap — sequential awaits where parallel would do:
+Only do this if they don't need each other's results. And not with 10,000 at once, or you'll knock over the other side. More in [topic 06](../../JavaScript/06-async-javascript/).
 
-```js
-// ❌ 3 x 100ms = 300ms
-const a = await getA();
-const b = await getB();
-const c = await getC();
+## In the real world
 
-// ✅ ~100ms total (all started at once)
-const [a, b, c] = await Promise.all([getA(), getB(), getC()]);
+- **Netflix, PayPal and LinkedIn** use Node for servers that ask many other services and put the answers together. That's nearly all waiting, so it's ideal.
+- Making videos smaller or training models is nearly all working. There, people use Go, C++, or Python with libraries written in C, and Node only takes the order.
+- Many teams mix them: Node for the API, a queue in between, and something else for the heavy work.
 
-// ✅ sequential only when each depends on the previous, or when you must
-//    respect a rate limit / connection pool
-for (const id of ids) {
-  await process(id);          // intentional: one at a time
-}
+## Things people get wrong
+
+| Mistake | Better |
+|---|---|
+| "It's `async`, so it can't block" | only waiting is free. Calculating isn't |
+| `existsSync(f)` and then reading it | just read it, and handle `ENOENT`. It could disappear in between |
+| Testing alone, and finding everything quick | test with 50 at once: `npx autocannon -c 50 http://localhost:3000` |
+| `await` in a loop, when the steps are independent | `Promise.all` |
+
+## Cheat sheet
+
+```
+waiting (database, network, file)      free, thousands at once
+working (loops, hashing, parsing)      stops everybody
+...Sync                                only at the start, or in small scripts
+await                                  doesn't move work anywhere
+too much work?                         database → store it → queue → worker
+four helpers                           files, dns.lookup, hashing, compression
+independent waits                      Promise.all
 ```
 
-`Promise.all` rejects on the first failure (others keep running and their results
-are discarded). If you need every outcome, use `Promise.allSettled`; if you need a
-concurrency cap, batch the input or use a limiter (`p-limit`) rather than firing
-10,000 requests at once.
+## Practice
 
-## 9. `await` is not a yield to the CPU
+`GET /export` loads 200,000 rows from the database (2 s) and turns them into a CSV text (1.5 s). For how long are other users blocked? What would you change?
 
-A common misconception: "I used `await`, so my heavy loop is fine."
+<details>
+<summary>Answer</summary>
 
-```js
-for (const item of hugeArray) {
-  await process(item);        // yields between items
-  heavyCpuWork(item);         // …but this still blocks while it runs
-}
-```
+For about 1.5 seconds. The 2 seconds are waiting, and others can use that time. (Turning 200,000 rows into objects costs a bit as well, though.)
 
-Yielding between iterations means other requests get a turn **between** items. It
-does not make `heavyCpuWork` non-blocking. If one item takes 200 ms of CPU, you
-still have a 200 ms stall. For genuinely CPU-bound work:
+Better: read them in portions of 1,000 and send each one right away. Then it's many tiny blocks, and it needs hardly any memory. Or make the file in a background job, and send a link when it's ready.
 
-```js
-// worker_threads — real parallelism, main loop stays free
-import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+</details>
 
-const heavy = (n) => { let x = 0; for (let i = 0; i < n; i++) x += Math.sqrt(i); return x; };
+---
 
-if (isMainThread) {
-  heavy(3e7);                                  // 59ms, loop frozen
-  await new Promise((resolve) => {
-    const w = new Worker(new URL(import.meta.url), { workerData: 3e7 });
-    w.on('message', (sum) => console.log(sum));
-    w.on('exit', resolve);
-  });                                          // 116ms, but the loop stayed free
-}
-```
-
-Observed: the worker version took *longer* in wall-clock (116 ms vs 59 ms —
-worker startup isn't free) but the main thread remained responsive, which is the
-whole point. Workers trade latency for not-stalling; batch work and keep workers
-alive when the volume justifies it.
-
-Alternatives, in order of preference for a backend:
-
-1. **Don't do it in the request path** — move it to a queue/background job.
-2. **Make it cheaper** — index the DB, cache the result, stream instead of
-   buffering.
-3. **Another process** — a separate service (often in another language).
-4. **`worker_threads`** — real threads in the same process.
-5. **`cluster`** — N processes sharing a port, one core each.
-
-## 10. When sync is actually fine
-
-Blocking isn't a sin in every context — only on a hot request path.
-
-```js
-// ✅ at startup, before you accept traffic
-const config = JSON.parse(fs.readFileSync('./config.json', 'utf8'));
-
-// ✅ CLI tools, build scripts, migrations, one-shot scripts
-// ✅ tests (deterministic and simpler)
-// ✅ reading a small file once per process lifetime
-```
-
-The line: **is this code running concurrently with other users' work?** If yes,
-it must not block. If it runs once during boot, synchronous is clearer and
-perfectly fine.
-
-## 11. Errors differ by style
-
-```js
-// Sync: throws — try/catch works
-try { fs.readFileSync('missing'); }
-catch (err) { /* ENOENT */ }
-
-// Callback: error is the FIRST argument — it does not throw
-fs.readFile('missing', (err, data) => {
-  if (err) return console.error(err.code);   // 'ENOENT'
-});
-
-// Promise/await: rejects — needs try/catch or .catch()
-try { await fsp.readFile('missing'); }
-catch (err) { console.error(err.code); }     // 'ENOENT'
-```
-
-The resulting bugs:
-
-- Forgetting to check `err` in a callback and continuing with `undefined` data.
-- `try { fs.readFile(…) } catch {}` — catches nothing; the throw happens later in
-  a different stack.
-- `fs.existsSync` before `readFile` — see the race note in §3.
-
-Error objects from the OS carry useful fields: `err.code` (`'ENOENT'`,
-`'EACCES'`, `'EADDRINUSE'`), `err.errno`, `err.syscall`, `err.path`. Branch on
-**`code`**, never on the message text (it's localised and version-dependent).
-
-## 12. Checklist
-
-- [ ] No `*Sync` calls on any request path
-- [ ] No CPU-bound loops or huge `JSON.parse`/regex on the request path
-- [ ] Event-loop lag monitored and alerted (>100 ms = investigate)
-- [ ] `UV_THREADPOOL_SIZE` set at process start if you do heavy file/crypto/zlib work
-- [ ] Password hashing cost factor tuned, and hashing not done in a burst
-- [ ] `Promise.all` for independent awaits; bounded concurrency for bulk work
-- [ ] Slow sync operations logged with their duration, at least in staging
-- [ ] CPU-bound jobs pushed to a queue or `worker_threads`
-- [ ] Branch on `err.code`, not `err.message`
-- [ ] Accept that sync is fine at startup, and don't "fix" it there
+[← 02. Node and the browser](./02-node-vs-browser-js.md) · [04 index](./README.md) · **Next:** [04. Events](./04-event-driven-architecture.md) →

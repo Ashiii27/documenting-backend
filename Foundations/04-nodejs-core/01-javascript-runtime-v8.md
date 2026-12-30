@@ -1,162 +1,152 @@
 # JavaScript Runtime (V8 Engine)
 
-## 1. What "runtime" means
+> `console.log` isn't part of JavaScript. Neither are `setTimeout` or `fetch`. So who provides them?
 
-A language is a specification. A **runtime** is the program that executes it and
-provides the surrounding services. `console.log` is not part of JavaScript the
-language — it's part of a runtime's host API.
+> **Verification:** all numbers were measured with Node.js 26.15 on Linux.
 
-Node's anatomy:
+**New to this?** Read sections 1, 2 and 4. The rest is **for later**.
 
-```
-┌───────────────────────────────────────────────────────────┐
-│  YOUR JAVASCRIPT                                          │
-├───────────────────────────────────────────────────────────┤
-│  Node standard library (JS + C++)                         │
-│  node:fs  node:http  node:net  node:crypto  node:stream…  │
-├───────────────────────────────────────────────────────────┤
-│  V8  (parses and executes JS)   │  libuv (event loop,     │
-│  · parser → AST                 │   thread pool, async    │
-│  · Ignition (interpreter)       │   I/O; epoll/kqueue/    │
-│  · TurboFan/Maglev (JIT)        │   IOCP underneath)      │
-│  · garbage collector            │                         │
-├───────────────────────────────────────────────────────────┤
-│  Operating system  (syscalls, sockets, filesystems)       │
-└───────────────────────────────────────────────────────────┘
+## 1. An engine isn't a car
+
+The JavaScript language only knows things like variables, functions and arrays. It has no idea what a file is. An **engine** understands the language. To get anywhere, you need the rest of the car as well, and that's called the **runtime**.
+
+```mermaid
+flowchart TD
+  code["your code"] --> lib["Node's own library<br/>fs, http, crypto, path"]
+  code --> v8["V8<br/>understands JavaScript,<br/>looks after memory"]
+  lib --> uv["libuv<br/>waits for files, network and timers"]
+  uv --> os["operating system"]
 ```
 
-- **V8** knows nothing about files, sockets, or timers. It executes JS and manages
-  memory.
-- **libuv** provides the event loop and async I/O, and is the only part that
-  talks to the OS about I/O. It's a separate library, also used by other projects.
-- **Node's standard library** glues them: `fs.readFile` validates arguments,
-  hands the syscall to libuv, and turns the completion event into a JS callback.
+- **V8** is the engine. It comes from Google and is also in Chrome. It runs your code and tidies up the memory.
+- **libuv** does the waiting. It tells the system "let me know when this file is ready", and then calls you.
+- **Node's library** puts both together, so that you can simply write `await readFile('a.txt')`.
 
-## 2. V8's job
+Other runtimes with the same language are **Deno** and **Bun** (which has a different engine, from Safari). Your code mostly runs on all three.
 
-### Parse and compile
+Other languages have the same two parts. For Java, it's the JVM and its class library. For C#, it's .NET. Python has its interpreter and the standard library. Go puts its runtime into every finished program, which is why you can copy a Go program to another computer and just start it.
 
-JS is compiled, not interpreted line by line. V8:
+## 2. One thread for your code
 
-1. **Parses** source into an AST.
-2. **Lazily parses** function bodies it doesn't need yet (a real startup
-   optimisation for big bundles).
-3. **Compiles to bytecode** and runs it in the **Ignition** interpreter.
-4. **Collects type feedback**, and for "hot" functions hands them to a JIT
-   compiler (**TurboFan**, and **Maglev** in newer versions) to produce optimised
-   machine code.
-5. **Deoptimises** when assumptions break — this is why monomorphic code (one
-   shape of object) is fast and polymorphic code is slower.
+A **thread** is something that can carry out one step after another. Your JavaScript has exactly **one**. So two of your functions never run at the same moment, and you don't need locks around your variables, as you would in Java.
 
-Practical fallout: startup time is dominated by parse/compile. That's why
-`node -e ''` still costs tens of milliseconds, why serverless cold starts hurt,
-and why tools like `esbuild`/`swc` and V8 **code caching** exist.
+People often shorten this to "Node is single-threaded". That's not quite right, and interviewers like to ask about it. The **process** has several threads. Some tidy up memory, and four help with slow jobs (files, password hashing, compression). But **your code** runs on one.
 
-### Memory and the garbage collector
+A better sentence: *"Node runs my JavaScript on one thread. While something is loading, it does other work. If I need several calculations at the same time, I need workers or more processes."*
 
-V8 garbage-collects with a generational collector:
+## 3. How V8 makes it fast (For later)
 
-- **Young generation (scavenger)** — short-lived objects, a fast copy collector.
-  Most allocations die here, which is the point: allocate freely, short-lived
-  garbage is cheap.
-- **Old generation (mark-sweep/mark-compact)** — long-lived objects. Bigger
-  pauses, some incremental/concurrent, but a large heap still costs time.
+V8 begins quickly and gets faster as it goes:
+
+```mermaid
+flowchart LR
+  s["your text"] --> p["read it"] --> b["simple form,<br/>starts at once"] --> o["used often?<br/>turn it into fast machine code"]
+  o -.->|"a guess was wrong"| b
+```
+
+It watches your code while it runs. If a function always gets objects with the same fields, V8 makes a very quick version just for those. If a different object turns up, it has to go back to the slow one.
+
+What you can take from this:
+
+- **Create your objects in the same shape.** Always the same fields in the same order. Use `null` for something that's missing instead of leaving it out.
+- **The first requests after a start are slower.** Don't measure those.
+- Don't rewrite working code because of this. A missing index in your database costs a thousand times more.
+
+## 4. Memory: what the numbers say
+
+V8 throws away what nobody uses any more. That's the **garbage collector**. You never have to do it yourself, but you can stop it from working, by holding on to things.
 
 ```js
-process.memoryUsage();
-// { rss: 45_000_000, heapTotal: 6_000_000, heapUsed: 4_100_000, external: 1_000_000 }
+console.log(process.memoryUsage());
 ```
 
-| Field | Meaning |
+Here's what it says after I created a `Buffer` of 300 MB:
+
+| Field | Value | Meaning |
+|---|---|---|
+| **`rss`** | 345 MB | everything the process uses. **This is what your server or container counts** |
+| `heapUsed` | 4 MB | your objects, arrays and texts |
+| `heapTotal` | 5 MB | what V8 has reserved for them |
+| `external` | 302 MB | bytes outside of that: files, images, uploads |
+
+Look at `heapUsed`. If you only watch that one, the program seems to need 4 MB. The other 300 are invisible. This matters if you handle images or uploads.
+
+**The heap has a limit.** On my computer it's 2,144 MB. Go beyond it, and the program doesn't get slower, it dies:
+
+```
+FATAL ERROR: ... JavaScript heap out of memory
+```
+
+You can raise it with `node --max-old-space-size=4096 app.js`. First ask why it needs so much, though.
+
+### Where leaks come from
+
+"Leak" means that memory grows and never shrinks. In Node it's nearly always one of these:
+
+| Leak | Example |
 |---|---|
-| `rss` | resident set size — all memory the process holds (heap + code + stacks + Buffers) |
-| `heapTotal` / `heapUsed` | V8 heap committed / live JS objects |
-| `external` | memory for off-heap JS objects (Buffers, some native) |
-| `arrayBuffers` | ArrayBuffer/Buffer bytes specifically |
+| A cache that's never emptied | `const cache = {}`, and every user goes in there |
+| Listeners that are never removed | `.on(…)` in every request, see [note 4](./04-event-driven-architecture.md) |
+| A list at the top of a file | `const log = []; log.push(…)` |
+| Timers that are never stopped | `setInterval` for each visitor |
 
-Consequences you'll meet in production:
+They have one thing in common: something that lives **as long as the program** keeps hold of something that should only live **as long as one request**.
 
-- **The heap is capped.** Default old-space limit is roughly 2–4 GB depending on
-  the platform/build (`--max-old-space-size`). Exceeding it is
-  `JavaScript heap out of memory` — a crash, not a slowdown.
-- **`rss` includes Buffers.** A service handling images can have a small JS heap
-  and gigabytes of `external` memory. Limiting `--max-old-space-size` alone won't
-  protect a container; set the container limit and watch RSS.
-- **Memory leaks in Node are usually references you didn't drop**: listeners
-  never removed, caches without eviction, closures capturing large objects, or
-  growing module-level arrays. V8 can't collect what's still reachable.
+## 5. How many processors do I have? (For later)
 
-### Single-threaded execution, but not a single-threaded process
-
-Node runs your JS on **one thread per process** (the "main thread"). The process
-is not single-threaded:
-
-```bash
-node -e 'setTimeout(()=>{}, 5000)' &
-ps -o nlwp,cmd -p $!     # NLWP = number of light-weight processes (threads)
-# typically 6-11 threads: main, 4 libuv pool, V8 GC/compiler threads, …
+```js
+import os from 'node:os';
+os.cpus().length;                // what the computer has
+os.availableParallelism();       // what you may use
 ```
 
-- **libuv thread pool** (default 4) — file I/O, DNS (`getaddrinfo`), `crypto`,
-  `zlib`.
-- **V8 internal threads** — GC, background compilation.
-- **`worker_threads`** — real JS threads you can spawn, each with its own V8
-  isolate and heap and its own event loop.
-- **`child_process` / `cluster`** — separate OS processes (separate memory).
+In a container that's limited to two processors, on my computer with eight:
 
-So the accurate sentence is: *"Node runs your JavaScript on a single thread per
-process; concurrency comes from the event loop, and parallelism requires workers
-or processes."* Saying "Node is single-threaded" as if that's the whole story is
-the most common interview stumble.
-
-## 3. Check it yourself
-
-```bash
-node --version
-node -p process.versions.v8          # V8 version bundled
-node -p process.versions.uv          # libuv version
-node -p process.versions.modules     # ABI ("NODE_MODULE_VERSION")
-
-node -p "require('node:os').availableParallelism()"   # usable CPUs (cgroup-aware)
-node -p "require('node:os').totalmem() / 1024**3"     # RAM in GB
+```
+cpus 8   availableParallelism 2
 ```
 
-`availableParallelism()` respects container CPU limits (unlike `cpus().length`,
-which reports host cores) — use it when sizing worker pools.
+A lot of old code uses the first one and starts eight workers for two places. Take `availableParallelism()`.
 
-## 4. What Node adds on top of V8
+## 6. Packages that aren't JavaScript (For later)
 
-| Category | APIs |
+`sharp` (images), `bcrypt` (passwords) and some others contain finished C++ or Rust code, made for one system and one version of Node. That leads to two errors that look frightening and are easy to solve:
+
+| Message | Reason | Solution |
+|---|---|---|
+| `was compiled against a different Node.js version` | you've updated Node | `npm rebuild` |
+| `invalid ELF header`, or "wrong architecture" | `node_modules` was copied from a Mac into a Linux container | install **inside** the container, and put `node_modules` in `.dockerignore` |
+
+## Things people get wrong
+
+| Mistake | Better |
 |---|---|
-| Filesystem | `node:fs`, `node:fs/promises`, `node:path`, `node:os` |
-| Network | `node:http`, `node:https`, `node:net`, `node:dgram`, `node:http2`, `node:tls` |
-| Processes | `node:child_process`, `node:cluster`, `node:worker_threads` |
-| Data | `node:stream`, `node:buffer`, `node:zlib`, `node:string_decoder` |
-| Crypto | `node:crypto`, `node:webcrypto` |
-| Tooling | `node:test`, `node:assert`, `node:util`, `node:perf_hooks` |
-| Platform | `process`, `Buffer`, `URL`, `fetch`, `AbortController`, `structuredClone` |
+| "Node is a framework", "Node is a language" | it's a runtime. Express is a framework, and JavaScript is the language |
+| Copying from a tutorial without `node:` in front | `import fs from 'node:fs'`. Then it's clear that it's built in, and no package can take its place |
+| Watching only `heapUsed` | watch `rss` |
+| One process on a computer with eight cores | several processes, or several containers |
 
-The `node:` prefix (e.g. `import fs from 'node:fs'`) is the modern, unambiguous
-form: it can never be shadowed by an npm package and makes it obvious the module
-is built in. Use it.
+## Cheat sheet
 
-## 5. Native addons
+```
+Node = V8 (runs your code) + libuv (waits) + library (fs, http, …)
+your code       one thread              the process    several
+rss             what the server counts  external       buffers, not in the heap
+leak            something long-lived holds something short-lived
+cores           os.availableParallelism(), not os.cpus().length
+```
 
-Node can load compiled C/C++ extensions (`.node` files) via **N-API**, which is
-ABI-stable across Node versions — the reason `sharp`, `bcrypt`, and `better-sqlite3`
-can ship prebuilt binaries.
+## Practice
 
-The failure mode: installing with the wrong Node version and getting
-`Error: The module was compiled against a different Node.js version using
-NODE_MODULE_VERSION 127`. Fixes: `npm rebuild`, match versions in `.nvmrc`, or
-use prebuilt binaries. Build base images with the same Node major you deploy on.
+Your container may use 512 MB. It gets killed again and again (exit code 137), but your chart of `heapUsed` never goes above 80 MB. Where do you look?
 
-## 6. Summary
+<details>
+<summary>Answer</summary>
 
-- Node = V8 + libuv + standard library + C++ bindings.
-- V8 executes JS: parse → bytecode → JIT for hot code; garbage collects with a
-  generational collector and a capped heap.
-- Your code runs on one thread; concurrency is the event loop's job; parallelism
-  needs `worker_threads`/`cluster`/multiple processes.
-- `rss` ≠ heap. Watch both. Buffer memory is `external`.
-- Use LTS. Match native addon builds to the runtime's ABI.
+At `rss` and `external`. Something works with bytes outside the heap: uploads held in memory, images, large downloads. Exit code 137 says that the **system** ended the program because the whole process was too big. If it were the heap, you'd have seen "JavaScript heap out of memory".
+
+</details>
+
+---
+
+[← 04 index](./README.md) · **Next:** [02. Node and the browser](./02-node-vs-browser-js.md) →

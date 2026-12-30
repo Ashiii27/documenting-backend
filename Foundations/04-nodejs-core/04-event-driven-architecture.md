@@ -1,411 +1,229 @@
 # Event-Driven Architecture
 
-Node's model: **nothing happens until something is ready.** Instead of a thread
-waiting for a socket, you register interest ("call me when data arrives") and the
-event loop wakes your callback when the OS reports it.
+> An order comes in. The stock has to change, an email has to go out, and the statistics want to know as well. Should the order code know about all of them?
 
-```
-        ┌──────────────────────── event loop (one thread) ───────────────────────┐
-        │                                                                        │
-  ┌─────┴─────┐   ┌──────────┐   ┌──────┐   ┌──────────────┐   ┌─────┐   ┌──────┐│
-  │  timers   │→ │ pending  │→ │ idle │→ │     poll     │→ │check│→ │close ││
-  │setTimeout │   │callbacks │   │prep  │   │  (blocks    │   │setIm │   │callbk││
-  │setInterval│   │          │   │      │   │  for I/O)   │   │mediate│  │      ││
-  └───────────┘   └──────────┘   └──────┘   └──────────────┘   └─────┘   └──────┘│
-        │                                        │                               │
-        └────────── microtasks drained between each phase ────────────────────────┘
-                    process.nextTick + Promise callbacks
+> **Verification:** all outputs come from [`events.mjs`](./examples/events.mjs) and [`order.cjs`](./examples/order.cjs), run with Node.js 26.15.
+
+**New to this?** Read sections 1 to 3. The rest is **for later**.
+
+## 1. Don't call us, we'll call you
+
+You could phone the post office every ten minutes: "Is my parcel there yet?" Or you leave your number, and they call you. The second is an **event**: you say **what** you're interested in, and **what should happen** then.
+
+```js
+server.on('request', (req, res) => { … });      // when a request comes in, do this
+process.on('SIGTERM', shutDown);                // when we're asked to stop, do this
 ```
 
-The loop runs forever: each iteration ("tick") checks timers, drains pending I/O
-callbacks, and if there's nothing to do it **sleeps in `poll`** until the OS wakes
-it. An idle Node process uses ~0% CPU precisely because it's blocked in the kernel,
-not because it's doing nothing. That's the whole efficiency trick.
+Nearly everything in Node works this way under the surface: servers, files, connections.
 
-## 1. EventEmitter — the primitive
-
-Node's own event system is a class in `node:events`.
+## 2. Your own events
 
 ```js
 import { EventEmitter } from 'node:events';
 
-const bus = new EventEmitter();
+const shop = new EventEmitter();
 
-bus.on('order:created', (order) => console.log('handling', order.id));
-bus.on('order:created', (order) => console.log('also handling', order.id));
-bus.once('order:created', () => console.log('only the first time'));
+shop.on('order', (order) => console.log(`stock: one less of ${order.item}`));
+shop.on('order', async (order) => { await wait(50); console.log(`email sent for ${order.item}`); });
 
-bus.emit('order:created', { id: 42 });
+shop.emit('order', { item: 'tea' });
 ```
 
-### `emit` is synchronous
-
-This is the single most important property, and the most commonly assumed-away:
-
+```mermaid
+flowchart LR
+  o["order code<br/>emit('order')"] --> s["stock"]
+  o --> m["email"]
+  o --> t["statistics"]
 ```
-$ node -e '
-const { EventEmitter } = require("node:events");
-const e = new EventEmitter();
-e.on("ping", n => console.log("listener", n));
-console.log("before emit");
-e.emit("ping", 1);
-console.log("after emit");'
 
+The order code doesn't know who's listening. Tomorrow you can add a fourth one without touching it. That's the good side.
+
+## 3. Three things that surprise people
+
+### `emit` doesn't happen "later"
+
+It sounds like throwing a letter into a letterbox. In fact, it's a normal function call. Every listener runs **immediately**, one after another, and only then does your code go on:
+
+```console
 before emit
-listener 1
+  stock: one less of tea
 after emit
+  email sent for tea
 ```
 
-Listeners run **before `emit()` returns**, in registration order. Consequences:
+So a slow listener makes the order slow. And look at the email: its listener is `async`, and **nobody waited for it**. `emit` can't tell you whether it worked.
 
-- A slow listener blocks whatever called `emit` — a "publish" can be as slow as
-  its slowest subscriber. If a listener does I/O synchronously, `emit` blocks.
-- An `async` listener is **not awaited**:
+### One broken listener stops the rest
 
-  ```js
-  e.on('go', async () => { await sleep(50); console.log('finished'); });
-  e.emit('go');
-  console.log('emit returned');
-  // → 'emit returned'   then    'finished'
-  ```
-
-  So `emit()` tells you nothing about whether the work succeeded. If you need
-  that, use `events.once` / `events.on` on an emitter whose listener calls back,
-  a promise-returning method instead of an event, or `await` inside the emitter.
-
-- Throwing inside a listener propagates to the `emit()` caller like a normal
-  synchronous throw — one bad listener breaks the publisher.
-
-### The `error` event is special
-
-```js
-const e = new EventEmitter();
-e.emit('error', new Error('boom'));   // throws if nobody is listening
+```console
+a listener that fails:
+  emit threw "no paper in the printer", and stock and email never ran
 ```
 
-If an `error` event is emitted with no listener, Node throws the error — an
-uncaught exception that will crash the process. That's deliberate (silent error
-swallowing is worse), but it means **every emitter that can fail needs an
-`error` listener**:
+A printer without paper, and the stock is wrong. If a listener isn't important, it should catch its own errors.
+
+### `error` is special
+
+An event called `error` that nobody listens to is **thrown**, and usually ends your program:
+
+```console
+"error" is special:
+  nobody listens to "error", so it's thrown: disk full
+```
+
+That's a good thing, since it can't be overlooked. But it means: everything that can fail needs an `.on('error', …)`. The one you'll meet first is this:
 
 ```js
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.error('port already in use — is another instance running?');
-    process.exit(1);
-  }
-  throw err;
+server.on('error', (error) => {
+  if (error.code === 'EADDRINUSE') console.error('Port 3000 is already in use. Is it still running somewhere?');
+  process.exit(1);
 });
 ```
 
-### API surface
+## 4. If it must not get lost, don't use this
 
-```js
-emitter.on(event, fn)            // subscribe (a.k.a. addListener)
-emitter.once(event, fn)          // subscribe, auto-removed after first fire
-emitter.off(event, fn)           // unsubscribe (a.k.a. removeListener) — SAME fn ref!
-emitter.removeAllListeners(event)
-emitter.emit(event, ...args)     // synchronous publish
-emitter.listenerCount(event)
-emitter.eventNames()
-emitter.setMaxListeners(20)      // raise the warning threshold (default 10)
-emitter.prependListener(event, fn)
-```
+An `EventEmitter` lives in the memory of one process. If the server restarts between "order saved" and "email sent", the email is gone, and nobody will ever know.
 
-`off` requires the **exact function reference** — `emitter.off('x', () => {})` does
-nothing, because that's a new function. Store the handler:
+| | EventEmitter | A queue (Redis, RabbitMQ, SQS) |
+|---|---|---|
+| Survives a restart | no | yes |
+| Reaches other servers | no | yes |
+| Tries again after an error | no | yes |
+| Good for | things within one program: progress, a cache to clear | emails, payments, everything that must happen |
 
-```js
-const onData = (d) => handle(d);
-emitter.on('data', onData);
-// later
-emitter.off('data', onData);      // ✅
-```
+It's the same idea on a larger scale. See [topic 24](../../Production/24-background-jobs-and-queues/) and [topic 31](../../SystemDesign/31-architecture/).
 
-This inability to unsubscribe anonymous listeners is the #1 cause of leaks in
-long-lived processes.
+## 5. What runs first? (For later)
 
-## 2. Ordering: macrotasks, microtasks, and `nextTick`
-
-Three queues exist, and their relative order explains most "why did this run
-first?" puzzles.
-
-1. **`process.nextTick` queue** — highest priority, drained first.
-2. **Microtask queue** — promise callbacks, `queueMicrotask`.
-3. **Macrotask/timer queues** — `setTimeout`, `setImmediate`, I/O callbacks.
-
-Observed in a **CommonJS** script:
+The heart of Node is a loop that goes round and round: "Is something ready? Then run its function." It's called the **event loop**. A favourite question in interviews: in which order does this print?
 
 ```js
 setTimeout(() => console.log('setTimeout 0'), 0);
 setImmediate(() => console.log('setImmediate'));
+Promise.resolve().then(() => console.log('promise'));
 process.nextTick(() => console.log('nextTick'));
-Promise.resolve().then(() => console.log('promise.then'));
+console.log('normal code');
 ```
 
+```console
+$ node order.cjs
+1  normal code
+2  still normal code
+3  nextTick
+4  promise
+5 or 6  setTimeout 0
+5 or 6  setImmediate
 ```
+
+```mermaid
+flowchart LR
+  a["your code,<br/>to the very end"] --> b["nextTick"] --> c["promises<br/>(everything after await)"] --> d["the loop:<br/>timers, network, files"]
+  d -->|"after each function"| b
+```
+
+What to remember:
+
+1. **Code that's running is never interrupted.** Timers have to wait until it's finished. `setTimeout(f, 100)` means "not before 100 ms". It can be much later.
+2. **Promises come before timers.** After each function from the loop, Node first finishes everything that's waiting behind an `await`.
+3. **`setTimeout 0` and `setImmediate`** at the top of a file can come in either order. Inside a file's callback, `setImmediate` is always first.
+
+Many articles add a fine rule: "`nextTick` always comes before promises". It isn't always true. I put `await null` on the first line of the same program, as an ES module, and got:
+
+```console
+normal code
+promise
 nextTick
-promise.then
-setTimeout 0
-setImmediate
 ```
 
-`nextTick` before promises before timers — the documented order, because the
-nextTick queue is drained before the microtask queue at the end of the current
-operation.
+The order changes with the kind of file and the version. **So never write code that depends on it.** If B must come after A, say so: `await a(); b();`.
 
-### Two caveats that break the simple story
+## 6. Listeners that pile up (For later)
 
-**(a) In an ESM entry module, microtasks run *before* `nextTick`.** Observed with
-the same body in a `.mjs` file:
+This leak is so common that Node warns about it:
 
-```
-queueMicrotask
-promise.then
-nextTick
+```console
+MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 tick listeners added
 ```
 
-Why: an ESM module body is itself evaluated as part of a promise job. When the body
-finishes, the current microtask drain continues (running your queued microtasks)
-before control returns to the outer loop that would drain the nextTick queue.
-
-**(b) A `nextTick` scheduled *inside* a microtask runs after the microtask queue
-drains:**
+It nearly always means that `.on(…)` is inside something that runs again and again:
 
 ```js
-Promise.resolve()
-  .then(() => { console.log('promise 1'); process.nextTick(() => console.log('nextTick from promise')); })
-  .then(() => console.log('promise 2'));
-// → promise 1, promise 2, nextTick from promise
-```
-
-**Practical takeaway:** don't build correctness on subtle `nextTick` vs promise
-ordering. Use `nextTick` only for "after the current operation completes"
-semantics in library code, and prefer `queueMicrotask` when you just need "later
-in this tick, before I/O" — it's the portable, browser-compatible choice.
-
-### `setTimeout(…, 0)` vs `setImmediate`
-
-In the **main module** the order between them is not guaranteed (timers are
-clamped to ~1 ms, and it depends on how much of that millisecond has elapsed).
-Inside an **I/O callback**, `setImmediate` always wins:
-
-```js
-fs.readFile(__filename, () => {
-  setTimeout(() => console.log('setTimeout'), 0);
-  setImmediate(() => console.log('setImmediate'));
+app.get('/live', (req, res) => {
+  const send = (price) => res.write(`data: ${price}\n\n`);
+  prices.on('change', send);                       // one more for each visitor
+  res.on('close', () => prices.off('change', send));   // ✅ and this takes it away again
 });
-// → setImmediate, then setTimeout   (the check phase comes right after poll)
 ```
 
-So: **`setImmediate` means "as soon as the current I/O phase finishes"**;
-`setTimeout(fn, 0)` means "next timer phase, at least ~1 ms away".
+Without the last line, all visitors stay in the list forever, including those who left long ago. To remove one, you need **the same function**, so give it a name. `off('change', () => …)` removes nothing, since that's a new function. And don't make the warning disappear with `setMaxListeners(0)`.
 
-### `setTimeout` is a minimum, not a promise
+## 7. Waiting for one event
 
-```js
-setTimeout(() => {}, 100);     // "not before 100ms" — could be 500ms
-```
-
-If the loop is busy or blocked, the timer fires late. Never use timers for
-correctness (scheduling order between requests); they're coarse scheduling only.
-This is also why "timer drift" compounds in `setInterval` chains — prefer
-self-scheduling `setTimeout` when intervals matter.
-
-## 3. How Node's own APIs are event-driven
-
-Every core module is an emitter:
-
-```js
-// HTTP server — one emitter per server, and one per request
-server.on('connection', (socket) => {});
-server.on('request', (req, res) => {
-  req.on('data', (chunk) => {});
-  req.on('end', () => {});
-  req.on('error', (err) => {});
-  res.on('finish', () => {});          // response fully sent
-});
-
-// Streams
-readable.on('data', (chunk) => {});
-readable.on('end', () => {});
-readable.on('error', (err) => {});
-readable.pipe(writable);
-
-// Sockets
-socket.on('connect', () => {});
-socket.on('data', () => {});
-socket.on('close', () => {});
-socket.on('timeout', () => {});
-
-// Process
-process.on('SIGTERM', () => gracefulShutdown());
-process.on('uncaughtException', (err) => { log(err); process.exit(1); });
-process.on('unhandledRejection', (reason) => { log(reason); });
-```
-
-## 4. Streams: events with backpressure
-
-A stream is an event emitter with a memory contract. The `data` event fires per
-chunk, so you never hold the whole payload:
-
-```js
-import { createReadStream } from 'node:fs';
-
-const stream = createReadStream('huge.log');
-stream.on('data', (chunk) => process(chunk));
-stream.on('end', () => console.log('done'));
-stream.on('error', (err) => console.error('failed', err));
-```
-
-Why not `readFile`? Because a 2 GB file must fit in memory as one Buffer. With a
-stream you hold one ~64 KB chunk at a time.
-
-The critical detail: **`data` events ignore your consumer's speed.** If you pipe
-into a slow destination, either memory grows (if the destination buffers) or you
-need backpressure:
-
-```js
-// ✅ pipeline handles errors, cleanup, and backpressure
-import { pipeline } from 'node:stream/promises';
-await pipeline(
-  createReadStream('in.log'),
-  zlib.createGzip(),
-  createWriteStream('out.gz')
-);
-```
-
-`pipeline` (or `stream.pipeline`) is preferred over `.pipe()` because `.pipe()`
-does not forward errors or clean up sources on failure. Use `pipeline` unless you
-have a specific reason not to.
-
-## 5. Events vs callbacks vs promises
-
-| Mechanism | Shape | Best for |
-|---|---|---|
-| Callback | one result, once | single async operation (legacy) |
-| Promise / `await` | one result, once | sequential async logic |
-| Event | many results, zero or more listeners | something that happens repeatedly |
-| Stream | many chunks + backpressure | data too big to buffer |
-| `worker` message | request/response across threads | CPU offload |
-
-Rule: **one outcome → promise; many outcomes → event; large payload → stream.**
-Using an event for a single result ("done" listener) is a shape mismatch; use
-`events.once`:
+If something happens only **once**, a promise fits better than an event:
 
 ```js
 import { once } from 'node:events';
-await once(server, 'listening');        // promise that resolves on the event
+
+server.listen(3000);
+await once(server, 'listening');      // also throws if "error" comes first
 ```
 
-## 6. Designing with events — the traps
+| It happens | Use |
+|---|---|
+| once, with a result | a promise, `await` |
+| again and again | an event |
+| again and again, with a lot of data | a stream, [topic 27](../../BeyondREST/27-graphql-and-grpc/) |
 
-### 1. Lost events (emit before subscribe)
+Events aren't remembered, by the way. If you start listening after it has happened, you wait forever.
 
-```js
-const bus = new EventEmitter();
-startSomethingThatEmitsFast(bus);        // may emit before we subscribe
-bus.on('ready', () => {});               // too late — never fires
+## 8. In your language
+
+| Language | For the same idea |
+|---|---|
+| Node.js | `EventEmitter` |
+| Python | `blinker`, or Django's signals. For "wait until": `asyncio.Event` |
+| Go | channels: `for order := range orders { … }` |
+| Java (Spring) | `ApplicationEventPublisher` and `@EventListener`. Also runs immediately, unless you add `@Async` |
+| C# | the keyword `event`. Also runs immediately |
+
+(From each language's documentation. Not run here.)
+
+## Things people get wrong
+
+| Mistake | Better |
+|---|---|
+| Thinking that `emit` runs things in the background | it's a function call |
+| Sending payments and emails through an `EventEmitter` | a queue |
+| Events for everything | you can't see any more what happens after an order. If A always needs B, simply call B |
+| `prices.pipe(res)` without handling errors | `pipeline` from `node:stream/promises`, which also cleans up |
+
+The third one is about good taste. Events are wonderful when the sender shouldn't care. If it does care, a plain function call is easier to read, to test and to debug.
+
+## Cheat sheet
+
+```
+on(name, fn)        every time             once(name, fn)     only the first time
+off(name, fn)       needs the same function
+emit(name, data)    calls all of them now, in order, and doesn't wait for async ones
+'error'             nobody listening = thrown
+must not get lost   a queue, not an EventEmitter
+order               normal code → nextTick / promises → timers, network, files
 ```
 
-Events have no persistence. If the state matters after the fact, you want a
-**value**, not an event: a promise, a queue with replay, or a stored flag. This is
-the classic race in module-level setup code.
+## Practice
 
-### 2. Listener leaks
+A colleague writes: `shop.emit('order', order); res.status(201).json(order);` and a listener saves the order to the database with `await`. What can go wrong?
 
-```js
-// ❌ a new listener per request, never removed → memory leak + MaxListenersExceededWarning
-app.get('/x', (req) => {
-  bus.on('tick', () => doSomething(req));
-});
+<details>
+<summary>Answer</summary>
 
-// ✅ subscribe once at startup
-bus.on('tick', tickHandler);
+The customer sees "201 Created" before the order is saved. If saving fails, they've been told something untrue, and the error doesn't reach your route. It becomes an unhandled rejection, and that ends the whole server.
 
-// ✅ or scope the lifetime and clean up
-function withListener(req) {
-  const h = () => doSomething(req);
-  bus.on('tick', h);
-  req.on('close', () => bus.off('tick', h));
-}
-```
+Saving is the **main thing**, so call it directly: `await saveOrder(order)`. Events are for what may happen afterwards.
 
-The warning `MaxListenersExceededWarning: Possible EventEmitter memory leak
-detected. 11 tick listeners added` is almost always a real leak — don't silence it
-with `setMaxListeners(0)` without understanding it.
+</details>
 
-### 3. Unbounded fan-out and ordering
+---
 
-Listeners run in registration order, synchronously. There is no retry, no
-persistence, and no delivery guarantee: **if the process crashes, in-flight events
-are lost.** For anything that must happen (payments, emails, webhooks), use a real
-queue (SQS, RabbitMQ, Kafka) — an in-process `EventEmitter` is not a message
-broker.
-
-### 4. Throwing listeners
-
-One throwing listener prevents later listeners from running and propagates out of
-`emit`. Wrap risky listener bodies in `try/catch`, or isolate them.
-
-## 7. Scaling the model: one loop isn't one core
-
-The event loop uses **one core**. To use a machine, run more loops:
-
-```js
-// cluster: N processes sharing one port, each with its own loop and memory
-import cluster from 'node:cluster';
-import { availableParallelism } from 'node:os';
-
-if (cluster.isPrimary) {
-  for (let i = 0; i < availableParallelism(); i++) cluster.fork();
-  cluster.on('exit', (worker) => { console.warn('worker died', worker.process.pid); cluster.fork(); });
-} else {
-  startServer();      // each worker listens on the same port; the OS balances
-}
-```
-
-- **`cluster`** — separate processes, separate memory, ~1 loop per core. Best for
-  ordinary web services (no shared state needed). This is what PM2 does under the
-  hood.
-- **`worker_threads`** — threads sharing memory via `SharedArrayBuffer`, for CPU
-  offload with cheaper startup than a process.
-- **Containers/orchestrators** — usually the modern answer: run N replicas and let
-  Kubernetes balance, instead of clustering inside one container.
-
-In containers, size the pool from **`os.availableParallelism()`**, not
-`os.cpus().length` — the latter reports host cores and will over-fork under a CPU
-limit.
-
-## 8. Mental checklist
-
-- [ ] Everything I/O-bound is non-blocking; the loop is never stalled
-- [ ] `emit` understood as synchronous; async listeners not relied upon
-- [ ] An `error` listener exists on every emitter that can fail
-- [ ] Listeners that outlive a request are removed on `close`/`abort`
-- [ ] `once` used for single-shot results; events only for repeats
-- [ ] Streams use `pipeline`, not bare `.pipe()`, when errors matter
-- [ ] Critical work goes through a durable queue, not an in-process emitter
-- [ ] Event-loop lag is exported as a metric
-- [ ] Worker/cluster count matches `availableParallelism()`
-- [ ] Timers treated as minimums, never as ordering guarantees
-
-## 9. Cheat sheet
-
-```js
-import { EventEmitter, once } from 'node:events';
-const e = new EventEmitter();
-e.on('x', fn);            // sync, before emit returns
-e.once('x', fn);
-e.off('x', fn);           // needs the same reference
-e.emit('x', payload);
-await once(e, 'x');       // one-shot promise
-
-process.nextTick(fn);     // before promises (see caveats)
-queueMicrotask(fn);       // portable microtask
-setImmediate(fn);         // after the current I/O phase
-setTimeout(fn, 0);        // next timer phase, ≥1ms
-
-// Loop phases: timers → pending → idle/prepare → poll → check → close
-// Microtasks drain between every phase.
-```
+[← 03. Blocking and non-blocking](./03-blocking-vs-non-blocking.md) · [04 index](./README.md) · **Next topic:** [05. Node.js essentials](../05-nodejs-essentials/) →

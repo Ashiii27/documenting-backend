@@ -1,87 +1,68 @@
 # Node.js Core
 
-> Folder named `04-nodejs-core` to fit the `Foundations/<NN>-<topic>/` convention;
-> it covers outline topic 4, *"What is Node.js?"*.
+> JavaScript was made for web pages. Node.js takes it out of the browser and puts it on a computer, where it can read files, talk to databases and answer requests.
 
-Node is **not a language and not a framework**. It's a JavaScript **runtime**: the
-V8 engine plus the platform services a program needs to actually do something —
-file I/O, networking, timers, processes — with an event loop in the middle.
+> **Verification:** everything here was run with Node.js 26.15. The comparisons with Python 3.14 and Go 1.27 were run as well. The programs are in [`examples/`](./examples/).
 
-## Contents
+## One waiter, many tables
 
-1. [JavaScript runtime (V8 engine)](./01-javascript-runtime-v8.md) — what Node
-   actually is, what V8 does, and where libuv fits.
-2. [Node vs Browser JS](./02-node-vs-browser-js.md) — the same language, two
-   completely different platforms.
-3. [Blocking vs Non-blocking](./03-blocking-vs-non-blocking.md) — sync vs async,
-   the thread pool, and what actually stalls a server.
-4. [Event-driven architecture](./04-event-driven-architecture.md) — the event
-   loop phases, `EventEmitter`, streams, and how to use events without leaking.
+Imagine a restaurant with a single waiter. The waiter takes your order, brings it to the kitchen, and **doesn't stand there waiting** for your soup, but goes to the next table. When the kitchen rings the bell, your soup is
+picked up and brought to you.
 
-## The one-sentence model
+One waiter like that can look after forty tables. That's Node.js: **one thread, that never waits.**
 
-```
-Node = V8 (executes JS) + libuv (async I/O, thread pool, event loop)
-     + C++ bindings + Node's standard library (fs, http, net, …)
-```
-
-Everything confusing about Node follows from one design decision: **your
-JavaScript runs on a single thread, and it must never wait.** Waiting is moved
-off-thread (to libuv) or off-process (to the OS or another worker), and the
-results come back as **events** that the loop dispatches to your callbacks.
-
-```
-   your JS (1 thread)                    libuv (thread pool + OS)
-   ─────────────────                     ────────────────────────
-   fs.readFile(path, cb) ──request──▶    worker thread does the read
-   …keeps running…                       …takes 10ms…
-   ◀────────────── event: data ready ──  queues the callback
-   callback(error, data) runs
+```mermaid
+sequenceDiagram
+  participant A as Table 1
+  participant W as Waiter (your code)
+  participant K as Kitchen (disk, database, network)
+  participant B as Table 2
+  A->>W: soup, please
+  W->>K: one soup
+  B->>W: the bill, please
+  W-->>B: here you are
+  K-->>W: ding! soup is ready
+  W-->>A: your soup
 ```
 
-## Why this shape exists
+But if table 1 asks the waiter to work out a tax return right there, all the others wait, even those who only want the bill. That's the one big weakness of Node, and most of this topic is about it.
 
-Node was built in 2009 to solve the **C10K problem**: 10,000 concurrent
-connections. A thread-per-request server (Apache prefork, classic Java) needs
-~1 MB of stack per connection, so 10k connections is gigabytes of RAM and heavy
-context switching. Node instead keeps **one** thread and a small state machine
-per connection — memory per connection drops to kilobytes, and idle connections
-cost nothing.
+## Notes
 
-The trade: **CPU-heavy work is hostile.** Blocking is the cardinal sin, whatever
-form it takes (sync I/O, a huge regex, a `while` loop, `JSON.parse` of 200 MB).
+| # | Note | Answers |
+|---|---|---|
+| 1 | [The runtime and V8](./01-javascript-runtime-v8.md) | What is Node made of? Where does the memory go? |
+| 2 | [Node and the browser](./02-node-vs-browser-js.md) | Same language. What's different? |
+| 3 | [Blocking and non-blocking](./03-blocking-vs-non-blocking.md) | Why can one request stop everybody else? |
+| 4 | [Events](./04-event-driven-architecture.md) | What runs when? How do parts of a program tell each other things? |
 
-## The three questions to ask about any Node problem
+**New to this?** Read them in this order, and skip the parts marked "for later". **Is your server slow?** Go straight to [note 3](./03-blocking-vs-non-blocking.md).
 
-1. **Is the event loop blocked?** If yes, *everything* is slow — including health
-   checks, other requests, and timers. Fix: async APIs, chunking, workers.
-2. **Is the thread pool saturated?** File, DNS, `crypto`, and `zlib` work share
-   4 threads by default. Fix: `UV_THREADPOOL_SIZE`, fewer/cheaper operations, or
-   caching.
-3. **Is one CPU core the ceiling?** Node uses one core per process. Fix:
-   `cluster`, `worker_threads`, or run multiple containers behind a load
-   balancer.
+**Working in another language?** Note 3 is still for you. Python's `asyncio` has the same weakness, Go and Java don't, and it's good to know why.
 
-Every performance note in this topic is a variation on one of those three.
+## Three questions for a slow Node server
 
-## Reading order
+1. **Is something keeping the waiter busy?** Then everything is slow, even the simplest request.
+2. **Is the kitchen full?** Files, password hashing and compression share four helpers.
+3. **Is one processor core at 100 %?** One Node process uses one core. Start more of them.
 
-If you're new: 01 → 02 → 03 → 04. If you're debugging a slow service: jump to
-[03](./03-blocking-vs-non-blocking.md) §6 and [04](./04-event-driven-architecture.md)
-§2. If you're coming from the browser: start with
-[02](./02-node-vs-browser-js.md).
+## Which version?
 
-## Version reality check
-
-```bash
-node --version                # v22.x is current LTS-line at time of writing
-node -p process.versions.v8   # bundled V8 version
-node -p process.release.lts   # 'Jod'/'Iron'/… or undefined for non-LTS
+```console
+$ node --version
+v26.15.1
 ```
 
-- **Even-numbered majors are LTS** (18, 20, 22…), supported ~30 months. Odd
-  majors are short-lived previews. Production runs **LTS**.
-- `process.versions.modules` is the ABI version — native addons must be rebuilt
-  when it changes, which is why `npm rebuild` exists.
-- Examples here were run on **Node v22.22.3**, and the observed output is quoted
-  verbatim where it matters.
+Use an **LTS** version ("long-term support") for anything real. It gets repairs for about two and a half years.
+
+Many courses teach "even numbers are LTS, odd numbers aren't". That was true up to version 26. From 27 on, there's [one new version each year](https://nodejs.org/en/blog/announcements/evolving-the-nodejs-release-schedule), in April, and every one becomes LTS in October.
+
+Write the version into your project, so that your colleagues and your server use the same one: a file called `.nvmrc` with `26` in it, and in your `package.json`:
+
+```json
+"engines": { "node": ">=26" }
+```
+
+---
+
+[← 02. Terminal basics](../02-terminal-command-line-basics/) · [Foundations](../README.md) · **Next:** [01. The runtime and V8](./01-javascript-runtime-v8.md) →

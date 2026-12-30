@@ -1,280 +1,147 @@
 # Node vs Browser JavaScript
 
-Same language, same V8 in Chrome's case, **different platforms**. Writing Node as
-if it were a browser (or vice versa) is a reliable source of confusing errors.
+> `ReferenceError: document is not defined`. Everyone who comes from the frontend sees this in their first week. It's the same language, but in a different place.
 
-## 1. The difference in one line
+> **Verification:** the table in section 2 was printed by Node.js 26.15. The browser column follows the web standards.
 
-> The browser gives you **a page and a user**. Node gives you **a process and a
-> machine**.
+**New to this?** Read it all. It's short.
 
-Browsers sandbox you away from the OS — no files, no sockets, no processes, by
-design. Node does the opposite: it's the glue between JS and the operating
-system, and it has no DOM at all.
+## 1. Two places to work
 
-```
-             BROWSER                            NODE
-   ┌────────────────────────┐        ┌────────────────────────┐
-   │ window / document / DOM│        │ process / Buffer       │
-   │ fetch, localStorage    │        │ fs, net, http, os      │
-   │ Canvas, WebGL          │        │ child_process, cluster │
-   │ sandboxed, untrusted   │        │ full OS access         │
-   │ JS engine + renderer   │        │ V8 + libuv             │
-   └────────────────────────┘        └────────────────────────┘
-```
-
-## 2. The global object
-
-```js
-// Browser
-window;            // the global object
-globalThis;        // standard alias — works everywhere
-document;          // the DOM
-self;              // window/worker alias
-
-// Node
-global;            // legacy alias for the global object
-globalThis;        // standard alias — preferred
-process;           // the process — not a global object property in the browser sense
-window;            // ReferenceError / undefined
-document;          // ReferenceError / undefined
-```
-
-Verbatim from a Node prompt:
-
-```js
-typeof window    // 'undefined'
-typeof document  // 'undefined'
-global === globalThis  // true
-```
-
-Use `globalThis` in any code that must run in both. And note that in Node,
-`global` is the same object but its use is discouraged — ESM-strict code and
-bundlers treat it inconsistently.
-
-## 3. What only Node has
-
-```js
-// Process
-process.argv            // CLI arguments
-process.env             // environment variables
-process.cwd()           // current working directory
-process.exit(1)         // exit with a code
-process.exitCode = 1    // set it and exit naturally (preferred!)
-process.on('SIGINT', …) // signals
-process.hrtime.bigint() // high-resolution time
-
-// Filesystem & OS
-const fs = require('node:fs/promises');
-await fs.readFile('data.json', 'utf8');
-const os = require('node:os');
-os.availableParallelism();
-
-// Networking (server side — browsers only make client requests)
-const http = require('node:http');
-http.createServer(handler).listen(3000);
-
-// Raw bytes
-const buf = Buffer.from('hello');       // Buffer is a global in Node
-buf.toString('base64');
-
-// Processes and threads
-const { spawn } = require('node:child_process');
-const { Worker } = require('node:worker_threads');
-
-// Modules
-require('./x');       // CommonJS
-__dirname, __filename // CJS only
-import.meta.url       // ESM
-
-// Reach into native code
-require('node:v8');
-```
-
-## 4. What only the browser has
-
-```js
-document;                       // DOM
-localStorage, sessionStorage;
-indexedDB;
-navigator;                      // userAgent, geolocation, clipboard
-history, location, alert();
-WebSocket, EventSource;         // EventSource (SSE) has no Node core equivalent
-requestAnimationFrame;
-Canvas / WebGL / WebAudio;
-XMLHttpRequest;                 // legacy; fetch replaced it
-document.cookie;
-```
-
-Note that `localStorage` has **no Node equivalent** — it's a synchronous
-browser-storage API. In Node you pick storage deliberately (file, Redis, SQLite).
-
-## 5. Shared APIs (the good news)
-
-These work in both, so they're the portable core:
-
-| API | Node since |
-|---|---|
-| `fetch`, `Request`, `Response`, `Headers` | 18 (global, stable 21) |
-| `URL`, `URLSearchParams` | long ago |
-| `setTimeout`/`setInterval`, `clearTimeout` | yes, but see §7 |
-| `queueMicrotask` | yes |
-| `Promise`, `async`/`await` | yes |
-| `TextEncoder` / `TextDecoder` | yes |
-| `AbortController` / `AbortSignal` | yes |
-| `structuredClone` | 17 |
-| `Blob`, `FormData` | 18/20 |
-| `crypto.subtle` (`webcrypto`) | 15+ |
-| `EventTarget`, `CustomEvent` | 15+ |
-| `performance.now()` | yes |
-| `console.*` | yes (much richer in Node) |
-
-```js
-// Works identically in Chrome and Node 18+
-const res = await fetch('https://api.example.com/users');
-const data = await res.json();
-```
-
-This is why "isomorphic" / universal code is now realistic: the web platform APIs
-landed in Node, so the gap narrowed. It has not closed — `fetch` is built on
-`undici` in Node and behaves subtly differently around proxies, TLS, and
-`keep-alive`.
-
-## 6. `console` is not the same
-
-```js
-console.log({ a: 1 });            // Node: { a: 1 }  (inspected, expandable)
-                                  // Browser: shows an object you can click into
-console.log('%s is %d', 'x', 1);  // both: printf-style
-console.table([{ a: 1 }]);        // Node prints an ASCII table too
-console.dir(obj, { depth: 3 });   // Node: control inspection depth
-console.time('t'); …; console.timeEnd('t');   // both
-
-// Warning: in the browser, console.log of an object shows its LIVE state
-// (by the time you look, it may have changed). In Node it's captured at log time.
-```
-
-That last point is a real debugging difference: browser consoles can show you a
-mutated object that never existed in that state.
-
-## 7. Behavioural differences worth knowing
-
-### Timers
-
-```js
-setTimeout(fn, 0);                // browser: 4ms minimum after 5 nested levels
-                                  // Node: 1ms minimum
-setImmediate(fn);                 // Node only
-process.nextTick(fn);             // Node only
-```
-
-`requestAnimationFrame` doesn't exist in Node (there are no frames), and
-`setImmediate` is Node-specific (though it's a web API in a different form). Use
-`queueMicrotask` for portable "run after this tick".
-
-### `this` at top level
-
-```js
-// Browser (classic script): this === window
-// Browser (ES module):      this === undefined
-// Node (CommonJS module):   this === module.exports (an object)
-// Node (ES module):         this === undefined
-```
-
-Four different answers for the same source line. One more reason to prefer
-modules and never rely on top-level `this`.
-
-### Module systems
-
-```js
-// Browser: <script type="module"> , ESM only
-// Node:    CommonJS (default in .js) + ESM (.mjs or "type":"module")
-```
-
-The browser cannot `require()` anything, and there's no `__dirname`/`__filename`
-in either browser or Node ESM. Relative imports in the browser need a real URL
-path (`./util.js`); Node ESM needs the **extension**; bundlers accept both.
-
-### Security posture
-
-- **Browser**: untrusted code in a sandbox. Same-origin policy, CORS. Everything
-  from the network is hostile.
-- **Node**: trusted code with full machine access. No sandbox, no same-origin
-  policy, no CORS (CORS is a **browser** enforcement — `curl` ignores it
-  entirely). `eval` of user input in Node is remote code execution on your
-  server.
-
-That asymmetry explains a classic bug class: a developer sees "CORS blocked" in
-the browser and tries to fix it in the frontend. CORS is a response-header
-contract the *browser* checks; the server just declares who's allowed.
-
-### Environment variables
-
-```js
-process.env.API_URL           // Node: real env vars
-                              // Browser: ❌ undefined — nothing is secret in a bundle
-```
-
-Frontend "env vars" are **build-time string substitution** (`process.env.X` is
-literally replaced at build time by Vite/webpack), not runtime configuration. They
-are visible to anyone who opens DevTools. Never put a secret in a frontend env
-var — this is the #1 secret-leak in JS projects.
-
-## 8. Feature detection, not environment sniffing
-
-Bad:
-
-```js
-if (typeof window !== 'undefined') { /* browser */ }
-```
-
-Brittle (breaks in workers, React Native, Deno, Bun, edge runtimes). Better:
-
-```js
-if (typeof document !== 'undefined') { /* DOM available */ }
-if (typeof process !== 'undefined' && process.versions?.node) { /* Node */ }
-if (typeof Deno !== 'undefined') { /* Deno */ }
-if (globalThis.Bun) { /* Bun */ }
-
-// Best: don't branch at all — inject the platform-specific piece
-// (dependency injection) and keep the shared logic environment-agnostic.
-```
-
-In a bundler, prefer `package.json` `"browser"` / `"exports"` conditions over
-runtime checks: bundlers can then tree-shake the unused branch instead of shipping
-both.
-
-## 9. Porting checklist (browser → Node)
-
-| Browser thing | Node replacement |
-|---|---|
-| `fetch` to your own API | `fetch` (works) or a direct DB call |
-| `localStorage` | file, Redis, SQLite — explicit choice |
-| `document.cookie` | `Cookie` header parsing, or `cookie` npm package |
-| DOM manipulation | none — server renders HTML strings or JSON |
-| `window.location` | `new URL(req.url, 'http://host')` |
-| `navigator.userAgent` | `req.headers['user-agent']` (untrusted!) |
-| `alert()` / `confirm()` | console, logs, or nothing |
-| `EventSource` (SSE client) | not in core; use `undici`/`eventsource` pkg |
-| `setImmediate` in browser polyfill | native in Node |
-| `require` in ESM browser code | not available; use ESM everywhere |
-
-And the reverse: `fs`, `path`, `process`, `Buffer` are unavailable in the browser.
-Bundlers either fail loudly ("Module not found: Can't resolve 'fs'") or silently
-polyfill a broken shim — a frequent source of mysterious frontend bundle bloat.
-
-## 10. Summary
-
-| Aspect | Browser | Node |
+| | In the browser | In Node |
 |---|---|---|
-| Purpose | render UI for a user | run a program on a machine |
-| Globals | `window`, `document` | `process`, `Buffer`, `global` |
-| I/O | network only (sandboxed) | files, sockets, processes |
-| Trust | untrusted, sandboxed | fully trusted — you're the sandbox |
-| Modules | ESM only | CJS + ESM |
-| Concurrency | one UI thread + workers | one JS thread + libuv + workers |
-| Secrets | none — everything is public | `process.env` is safe(ish) |
-| Errors at top level | logged, page continues | **process crashes** |
+| What's there | a page and a visitor | a computer, and no page |
+| What the code may do | very little: no files, no other programs | nearly everything |
+| Who can read the code | everybody | nobody outside |
+| How long it runs | until the visitor leaves | for weeks |
 
-That last row is the mindset shift: in the browser an uncaught error ruins one
-page view; in Node an uncaught error takes down the service for everyone.
+A browser runs code from strangers all day. So it locks that code in. Node runs **your** code, and trusts it completely. That includes every package you install.
+
+## 2. What's there, and what isn't
+
+I asked Node 26 for `typeof` each of these:
+
+| Name | Browser | Node 26 | |
+|---|---|---|---|
+| `document`, `window`, `alert` | ✅ | ❌ | there's no page |
+| `process`, `Buffer` | ❌ | ✅ | settings, exit, raw bytes |
+| `require` | ❌ | only in CommonJS files | [modules](../05-nodejs-essentials/04-commonjs-modules.md) |
+| `setImmediate` | ❌ | ✅ | |
+| `requestAnimationFrame` | ✅ | ❌ | nothing to draw |
+| `XMLHttpRequest` | ✅ | ❌ | use `fetch` |
+| `EventSource` | ✅ | only with `--experimental-eventsource` | |
+| `localStorage` | ✅ | only with `--localstorage-file=…` | not meant for servers |
+| **`fetch`**, `URL`, `WebSocket`, `FormData`, `Blob` | ✅ | ✅ | |
+| **`crypto`**, `structuredClone`, `AbortController` | ✅ | ✅ | |
+| `setTimeout`, `console`, `performance` | ✅ | ✅ | |
+
+The bold ones are why older tutorials look so different. They install `axios`, `node-fetch`, `ws` or `form-data`, because Node didn't have these things then. Today you often need none of them.
+
+`localStorage` on a server would be a bad idea even where it works. Whose storage would it be? There's one server and thousands of visitors. Use a [database](../../Database/14-data-persistence-concepts/).
+
+To write code for both, use `globalThis` for "the global object". `window` and `global` exist only on one side.
+
+## 3. Differences that cause real bugs
+
+### An error is much worse here
+
+In the browser, an error that nobody catches spoils one page for one visitor. In Node it **ends the program**, for everyone who's connected:
+
+```js
+setTimeout(() => { throw new Error('oops'); }, 100);      // the server is gone
+```
+
+That's why error handling isn't a luxury on a server. And why something should start it again: Docker, systemd, or your hosting company.
+
+### Nothing starts fresh
+
+A browser forgets everything when you reload the page. A server runs for weeks. So a variable at the top of a file is **shared by all visitors**:
+
+```js
+let currentUser;                              // ❌ one variable for everybody
+
+app.get('/profile', async (req, res) => {
+  currentUser = await loadUser(req);
+  const orders = await loadOrders();          // while we wait, somebody else comes in…
+  res.json({ name: currentUser.name, orders });    // …and this is their name
+});
+```
+
+You won't notice it alone on your laptop. With two visitors at the same moment, one sees the other's name. Keep such things in local variables, or on `req`.
+
+### CORS is only in the browser
+
+A classic Monday: "it works in Postman, but the browser says *blocked by CORS policy*". It's a rule that **browsers** follow, to protect their users. Node, curl and Postman don't care. So:
+
+- you can't fix it in the frontend. The server has to say who may read its answers.
+- it doesn't protect your API. Anyone can call it with curl.
+
+More in [the browser's rules](../../Security/20-api-security/03-the-browsers-rules.md).
+
+### "Environment variables" in the frontend aren't secret
+
+`process.env.API_KEY` in Node is a value on your server. In a React or Vue project, the same line gets **replaced by the value when you build it**, and then it's in the file that everybody downloads. Never put a secret into the frontend, no matter what the variable is called.
+
+### `this` on the first line
+
+| Where | `this` is |
+|---|---|
+| Browser, normal script | `window` |
+| Browser, module | `undefined` |
+| Node, CommonJS | `module.exports` |
+| Node, ES module | `undefined` |
+
+Four places, three answers. Don't use it there.
+
+## 4. When code has to run in both places
+
+Validation rules, for example, are useful on both sides. Put them in a file that uses neither `document` nor `fs`, and import it from both.
+
+If you really need to ask where you are, ask about **the thing you need** and not about the place:
+
+```js
+if (typeof document !== 'undefined') { /* there's a page */ }
+```
+
+If you see `Module not found: Can't resolve 'fs'` while building your frontend, then a file for the server has got into the frontend. Look at who imports it. Don't install a replacement for `fs`.
+
+## 5. What to use instead
+
+| In the browser | On the server |
+|---|---|
+| `localStorage` | a database, or Redis |
+| `document.cookie` | `req.headers.cookie`, or your framework |
+| `window.location` | `req.url` |
+| `navigator.userAgent` | `req.headers['user-agent']`. Can be faked |
+| `alert()` | a log line |
+| click, scroll | a request, a message, a timer |
+
+## In other languages
+
+This question only exists for JavaScript, as it's the only one that's at home in both places. If your backend is in Go or Python, the frontend is still JavaScript, and the two only share the **format** of the data. That's why many teams describe their API in one file ([OpenAPI](https://www.openapis.org/)) and generate the types for both sides.
+
+## Cheat sheet
+
+```
+browser    page, visitor, locked in, public code
+Node       computer, no page, may do everything, private code
+both       fetch  URL  WebSocket  crypto  structuredClone  setTimeout  console
+top of the file     lives for weeks, shared by ALL visitors
+uncaught error      ends the server
+CORS                a rule for browsers only
+```
+
+## Practice
+
+A colleague stores the logged-in user in a variable at the top of `auth.js`. All tests pass. What will go wrong, when, and how could a test show it?
+
+<details>
+<summary>Answer</summary>
+
+As soon as two people use it at the same time, one of them can act as the other. The tests pass because they send one request after another. A test that shows it: two users log in, then both ask for `/me` **at the same time** with `Promise.all`, and each must get their own name.
+
+</details>
+
+---
+
+[← 01. The runtime and V8](./01-javascript-runtime-v8.md) · [04 index](./README.md) · **Next:** [03. Blocking and non-blocking](./03-blocking-vs-non-blocking.md) →
