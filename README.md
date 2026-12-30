@@ -1,6 +1,42 @@
 # documenting-backend
 
-Notes on backend engineering, written to be read end-to-end rather than skimmed.
+Learn backend development from zero: how the internet works, how to build an API,
+how to store data safely, and how to keep a system running when things go wrong.
+
+You don't need any experience to start. If you already build APIs, you can jump
+straight to the parts you're missing.
+
+**[Open the roadmap →](./ROADMAP.md)** It gives the order to learn things in, where
+to start for your level, and which topics are written so far.
+
+## What a backend does
+
+When you tap "Pay" in an app, the screen is the small part. Somewhere else, a
+program checks who you are, checks that the item is in stock, charges your card
+exactly once, saves the order, and sends a receipt. If the network drops halfway
+through, it still has to get the right answer. That program is the backend, and
+this repo teaches you to build it.
+
+## How to use this repo
+
+1. **Follow the roadmap in order** if you're new. Later topics rely on earlier ones.
+2. **Type the code and run it.** Reading about a timeout isn't the same as watching
+   a request hang.
+3. **Break it on purpose.** Most notes show a failure along with its real output. Try
+   to cause it yourself, then fix it.
+4. **Use the "move on when you can" line** at the end of each stage. If you can't do
+   it yet, that's the stage to stay on.
+
+Each note says what was run, and on which version. Where something was not run, the
+note says that too.
+
+## What you need
+
+- A computer with a terminal (on Windows, use WSL)
+- [Node.js](https://nodejs.org/) 22 or newer
+- [Git](https://git-scm.com/)
+- From Stage 4: [Docker](https://docs.docker.com/get-docker/), or PostgreSQL installed
+  directly
 
 ## Contents
 
@@ -70,3 +106,11 @@ Notes on backend engineering, written to be read end-to-end rather than skimmed.
   - [package-lock.json](./npm/07-package-lock-json.md) — why it matters, and
     `npm ci` vs `npm install`.
   - [`npx`](./npm/08-npx.md) — running binaries without installing them.
+- **[Production-grade Express guide](./production-grade-expressjs-backend-guide.md)** —
+  one long read that builds a single TypeScript API from `npm init` to deployment.
+  Best after Stage 4 of the roadmap.
+
+## Contributing
+
+Found a mistake, or want to add an example in your language? See
+[CONTRIBUTING.md](./CONTRIBUTING.md).

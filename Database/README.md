@@ -87,7 +87,7 @@ defined behaviour, clearly labelled.
 | PostgreSQL | 18.6 | PGlite 0.5.14 is PostgreSQL compiled to wasm |
 | `pg` | 8.x | The classic Node Postgres driver |
 | `mongoose` | 9.11.4 | v9 removed several v6/v7 aliases — see topic 15 |
-| `prisma` / `@prisma/client` | **6.19.3** | npm `latest` is an 8.0 rc; pin 6.x |
+| `prisma` / `@prisma/client` | **6.19.3** | npm `latest` is now 8.0.1 and needs a different setup; pin 6.19.3 |
 | `zod` | 4.6.7 | Error objects are `issues[]`, not `errors[]` |
 | `joi` | 18.3.1 | Still the most common alternative in Express codebases |
 

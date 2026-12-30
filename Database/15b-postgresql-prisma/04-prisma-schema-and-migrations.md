@@ -10,9 +10,8 @@
 > **documented** behaviour with current 6.x syntax — it is *not* captured
 > output. Run it yourself before relying on the exact flags.
 >
-> **Pin the version:** `npm view prisma version` currently returns
-> `8.0.0-rc.29` (a release candidate whose CLI changed). Use `prisma@6` /
-> `@prisma/client@6` — this note targets **6.19.3**.
+> **Pin the version:** npm's `latest` is now `8.0.1`, whose setup and CLI are
+> different. Use `prisma@6` / `@prisma/client@6` — this note targets **6.19.3**.
 
 ## Install
 

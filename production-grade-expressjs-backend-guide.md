@@ -103,7 +103,7 @@ npm init -y
 # Runtime dependencies
 npm install express@5 helmet cors compression cookie-parser hpp \
   express-rate-limit rate-limit-redis zod dotenv pino pino-http \
-  @prisma/client ioredis bullmq argon2 jsonwebtoken \
+  @prisma/client@6.19.3 ioredis bullmq argon2 jsonwebtoken \
   swagger-ui-express prom-client multer @aws-sdk/client-s3 \
   @aws-sdk/s3-request-presigner
 
@@ -111,10 +111,15 @@ npm install express@5 helmet cors compression cookie-parser hpp \
 npm install -D typescript tsx @types/node @types/express @types/cors \
   @types/compression @types/cookie-parser @types/hpp @types/jsonwebtoken \
   @types/swagger-ui-express @types/multer @types/supertest \
-  prisma vitest supertest pino-pretty \
+  prisma@6.19.3 vitest supertest pino-pretty \
   eslint @eslint/js typescript-eslint eslint-config-prettier prettier \
   husky lint-staged
 ```
+
+> **Why Prisma is pinned:** the Prisma code in this guide is written for version 6. From version 7,
+> `PrismaClient` needs a driver adapter and the database URL moves out of `schema.prisma` into
+> `prisma.config.ts`, so an unpinned install gives you a version this code does not match. See the
+> [Prisma 7 upgrade guide](https://www.prisma.io/docs/guides/upgrade-prisma-orm/v7).
 
 **Why each tool matters:**
 

@@ -46,17 +46,20 @@ Verify them on your machine before trusting them in production.
 
 ## Version warning
 
-`npm view prisma version` returned **8.0.0-rc.29** — `latest` currently points at
-a release candidate whose CLI no longer registers `generate`/`-v` in the same
-way. Pin the stable line:
+An unpinned `npm install prisma` now gives you **8.0.1**, which does not match
+these notes. From version 7, `PrismaClient` needs a driver adapter and the database
+URL moves from `schema.prisma` to `prisma.config.ts`; version 8 changes the CLI
+again. Pin version 6 while you follow along:
 
 ```bash
 npm install --save-dev prisma@6
 npm install @prisma/client@6
 ```
 
-The notes target **Prisma 6.19.3**. If you are on 5.x, most of it works; if you
-are on 8.x-rc, expect CLI differences.
+The notes target **Prisma 6.19.3**. If you are on 5.x, most of it works. To move to
+a newer version later, follow Prisma's
+[version 7 upgrade guide](https://www.prisma.io/docs/guides/upgrade-prisma-orm/v7)
+first.
 
 ## Why bother with raw SQL if you will use Prisma?
 
