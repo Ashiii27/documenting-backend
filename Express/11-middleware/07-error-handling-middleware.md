@@ -1,349 +1,169 @@
 # Error-handling middleware
 
-An error handler is a middleware with **four** parameters:
+> The payment service has a problem. Your customer reads: `bad key sk_live_123`. Now they have your key.
+
+**New to this?** Read sections 1 to 4.
+
+## 1. One place for all errors
 
 ```js
 app.use((err, req, res, next) => {
-  res.status(500).json({ error: 'something broke' });
+  console.error(err);
+  res.status(500).json({ error: 'something went wrong' });
 });
 ```
 
-The extra parameter is the entire mechanism — Express uses arity to decide whether a
-function is a normal middleware or an error handler. That one design decision causes
-three of the most common Express bugs, all covered below.
+**Four** parameters. That's how Express recognises it: it counts them. It belongs at the very end, after all routes and after the 404.
 
-> Verified on Express 5.3.0 / Node v22.22.3.
+⚠️ Your editor will tell you that `next` isn't used. If you delete it, there are three, and it's a normal middleware: it's never called for errors any more, and your visitors see Express's own page. (And an ordinary route with four parameters is never called at all.)
 
-## 1. How errors reach the handler
-
+```mermaid
+flowchart LR
+  a["throw in a route"] --> e
+  b["a promise fails"] --> e
+  c["next(err)"] --> e
+  d["express.json():<br/>broken JSON"] --> e
+  e["your handler<br/>(err, req, res, next)"] --> l["log: everything"]
+  e --> v["visitor: only what<br/>they need to know"]
+  class e good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
 ```
-  route handler throws  ─┐
-  next(new Error(...))   ├─▶  skip every normal middleware and route
-  rejected promise (v5)  ─┘         │
-                                    ▼
-                       (err, req, res, next)  ← only 4-arity functions run
-```
 
-Any of these deliver an error:
+## 2. Two kinds of errors
+
+| | Expected | Unexpected |
+|---|---|---|
+| Example | no such task, not logged in | the database is gone, a typo in the code |
+| Whose fault? | the request | ours |
+| Status | 4xx | 500 |
+| What does the visitor see? | what they can do about it | "something went wrong", and a number |
+| Into the log? | one line is enough | everything, with where it happened. Maybe wake somebody |
+
+For the first kind, make your own type:
 
 ```js
-app.get('/a', (req, res, next) => next(new Error('explicit')));        // next(err)
-
-app.get('/b', () => { throw new Error('thrown sync'); });               // throw
-
-app.get('/c', async () => { throw new Error('thrown async'); });        // Express 5
-
-app.get('/d', (req, res, next) => {
-  fs.readFile('nope', (err) => { if (err) return next(err); });         // callback
-});
-```
-
-Verified — both the sync and async forms arrive at the error handler:
-
-```console
-$ curl http://localhost:3481/boom        → {"handled":true,"message":"kaboom"}
-$ curl http://localhost:3481/async-boom  → {"handled":true,"message":"async kaboom"}
-```
-
-On Express 4 the async one hung the request: a rejected promise in a handler was an
-unhandled rejection, and Express never knew. If you're on v4, wrap:
-
-```js
-const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-app.get('/c', wrap(async (req, res) => { … }));
-```
-
-## 2. It must be registered after the routes
-
-Express walks the stack in order. An error handler mounted before the route that
-throws is never reached — the error keeps moving forward and falls out of the stack
-to the **default** handler.
-
-```js
-app.use('/after', (err, req, res, next) => res.status(500).json({ caught: true }));  // too early
-app.get('/after/fail', (req, res, next) => next(new Error('uncaught')));
-```
-
-```console
-$ curl http://localhost:3486/after/fail
-status=500
-<!DOCTYPE html> … <pre>Error: uncaught
-```
-
-That's the default HTML error page — proof the custom handler didn't run. Nothing was
-"wrong" with the handler except its position.
-
-**Rule: error handlers go last, after the 404 handler.** Last is *also* how you get a
-single place that sees every failure.
-
-## 3. Arity, and the three ways to break it
-
-Express checks `fn.length === 4`. Verified consequences:
-
-**(a) A 4-argument function registered as a route is skipped:**
-
-```js
-app.get('/four-arg', (a, b, c, d) => { b.json({ shouldNotRun: true }); });
-```
-
-```console
-$ curl -o /dev/null -w "%{http_code}" http://localhost:3487/four-arg
-404
-```
-
-```
-<pre>Cannot GET /four-arg</pre>
-```
-
-The route existed but never ran — Express treated it as an error handler, and there
-was no error.
-
-**(b) A 4-argument function used as normal middleware is skipped** — verified: it
-never logged.
-
-**(c) Default parameters break the count:**
-
-```js
-app.use((err, req, res, next = () => {}) => { … });   // ❌ fn.length === 3 → normal middleware
-```
-
-`Function.length` stops at the first default value, so the function looks like a
-3-argument middleware and gets called with `(req, res, next)` — your `err` is actually
-`req`.
-
-Lint rule of thumb: never add defaults or rest args to an error handler.
-
-## 4. Status codes: `err.status` / `err.statusCode`
-
-Express's default handler uses `err.status` or `err.statusCode`, falling back to
-`500`:
-
-```console
-statusCode=418 -> 418     (verified, no custom handler)
-status=401    -> 401      (verified)
-plain Error   -> 500      (verified)
-```
-
-So the cheapest useful convention is to attach a status where the error is raised:
-
-```js
-class HttpError extends Error {
-  constructor(status, message, details) {
+export class HttpError extends Error {
+  constructor(status, message) {
     super(message);
     this.status = status;
-    this.details = details;
   }
 }
 
-// anywhere in a handler
-throw new HttpError(404, 'task not found');
-throw new HttpError(422, 'invalid payload', issues);
+if (!task) throw new HttpError(404, 'no such task');
 ```
+
+## 3. ⚠️ Don't believe every `err.status`
+
+This is in nearly every tutorial:
+
+```js
+res.status(err.status ?? 500).json({ error: err.message });      // ❌
+```
+
+Looks clever. But errors from **other libraries** have a `status`, too. Say you call a payment service with the wrong key. It says 401, and its library throws an error with `status: 401`. In my test, the visitor got this:
+
+```
+401  {"error":"payment service: bad key sk_live_1"}
+```
+
+Two things went wrong. The visitor's app sees a 401, thinks "not logged in", and throws them out. And the message contained our key. So only trust your **own** type:
 
 ```js
 app.use((err, req, res, next) => {
-  const status = err.status || err.statusCode || 500;
-  if (status >= 500) console.error(err);                  // log the stack
-  res.status(status).json({
-    error: status >= 500 ? 'internal server error' : err.message,
-    ...(err.details ? { details: err.details } : {}),
-  });
+  if (res.headersSent) return next(err);
+  const ours = err instanceof HttpError;
+  if (!ours) console.error({ id: req.id, err });
+  res.status(ours ? err.status : 500)
+     .json({ error: ours ? err.message : 'something went wrong', id: req.id });
 });
 ```
 
-Two properties worth preserving:
-
-- **4xx messages go to the client; 5xx don't.** A 500 message is a stack trace
-  someone didn't mean to publish.
-- **`err.details`** (field-level validation errors) is the one exception you usually
-  want exposed on a 422.
-
-## 5. The default handler, and why you want your own
-
-With no custom handler, Express's `finalhandler` responds with HTML. In development
-it includes the stack; in production it doesn't:
-
-```console
-$ curl http://localhost:3492/server-error           # NODE_ENV unset
-<pre>Error: db password is hunter2
-    at /tmp/mw/m13.js:4:44
-    at Layer.handleRequest (…)
+```
+500  {"error":"something went wrong","id":"7f3462fd-…"}
 ```
 
-```console
-$ NODE_ENV=production curl http://localhost:3492/server-error
-<pre>Internal Server Error
+With the `id`, you find the whole story in your log. (Broken JSON should still be a 400 and not a 500. [The example](./examples/stack.mjs) includes that.)
 
-$ NODE_ENV=production curl http://localhost:3492/client-error
-<pre>Bad Request
+## 4. What Express does without you
+
+It answers with a web page. And on your computer, it's a very talkative one:
+
+```
+<pre>Error: cannot reach the database at 10.0.0.7
+   at file:///srv/shop/server.js:15:38
 ```
 
-Verified: production never leaks the message — not even for a 4xx. Good for security,
-useless for an API client that needs `{"error": "..."}`. That's the actual argument for
-writing your own handler: **API shape**, not just leakage.
+With `NODE_ENV=production`, it only says `Internal Server Error`. Set that on every server. But don't rely on it: with your own handler, it doesn't matter if somebody forgets.
 
-## 6. `res.headersSent` — the error after the response started
-
-Some failures happen after bytes are already on the wire (streaming a file, writing a
-partial response, an `await` after `res.write`). You cannot send a JSON error now — the
-headers are gone.
+## 5. The one that ends everything
 
 ```js
-app.get('/partial', (req, res, next) => {
-  res.write('partial...');
-  next(new Error('failed mid-write'));
+app.get('/cb', () => {
+  setTimeout(() => { throw new Error('in a callback'); }, 10);
 });
 ```
 
-Verified:
+No handler can catch that. The process ends, for all visitors. What helps:
 
-```console
-$ curl -s http://localhost:3487/partial
-status=200 body=[partial...]
-```
-
-```
-[err] failed mid-write | headersSent=true
-```
-
-The response stayed `200` with a truncated body, and the client saw the connection
-close. That's the correct outcome — you can't retroactively make it a 500.
-
-The guard to put in every error handler:
+1. Use functions with promises, and `await` them.
+2. Something has to start the server again: Docker, systemd, Kubernetes.
+3. Write it down before it ends:
 
 ```js
-app.use((err, req, res, next) => {
-  if (res.headersSent) return next(err);       // let Express destroy the connection
-  res.status(err.status || 500).json({ error: 'something went wrong' });
+process.on('uncaughtException', (err) => {
+  console.error(err);
+  process.exit(1);           // yes, end it!
 });
 ```
 
-`next(err)` here hands the error to the default handler, which closes the socket
-rather than pretending everything is fine.
+⚠️ Many use this function to simply **carry on**. After an error like that, nobody knows what state the program is in: half a payment, a connection that was never given back. Ending and starting fresh takes two seconds, and is honest.
 
-## 7. Chaining handlers, and throwing inside one
+## 6. If the answer has already begun (For later)
 
-Multiple error handlers run in order; `next(err)` delegates:
-
-```js
-app.use((err, req, res, next) => { console.log('stage 1', err.message); next(err); });
-app.use((err, req, res, next) => res.status(err.status || 500).json({ message: err.message }));
-```
-
-```console
-[stage 1] first failure
-[stage 2] first failure
-```
-
-```console
-$ curl http://localhost:3492/delegate
-{"stage":2,"status":500,"message":"first failure"}
-```
-
-Verified for both delegation and status propagation (`err.status = 400` → 400).
-
-Throwing **inside** an error handler is also caught by Express 5 — but with no handler
-left, it goes to the default page:
-
-```console
-$ curl http://localhost:3482/err-in-err
-status=500
-<pre>Error: thrown in error mw
-```
-
-Practical use of chaining: a logging handler first, a response handler second.
-
-```js
-app.use(errorLogger);       // logs, then next(err)
-app.use(errorResponder);    // builds the client response
-```
-
-## 8. Logging, and not logging twice
-
-```js
-function errorLogger(err, req, res, next) {
-  const status = err.status || err.statusCode || 500;
-  const line = {
-    id: req.id,
-    method: req.method,
-    path: req.originalUrl,
-    status,
-    message: err.message,
-    stack: status >= 500 ? err.stack : undefined,
-  };
-  if (status >= 500) console.error(JSON.stringify(line));
-  else console.warn(JSON.stringify(line));
-  next(err);
-}
-```
-
-Rules:
-
-- **Log once.** If the logger also responds, a later handler can't. If two handlers
-  log, you get duplicates per error.
-- **Always include `req.id`** so a client error report maps to a log line.
-- **Don't log 4xx as errors.** They're client mistakes; they're also how attackers
-  probe your API. Rate-limit and move on.
-- **Forward to Sentry/etc. only for 5xx**, and with the id.
-
-## 9. What is *not* an error
-
-A 404 for an unknown route is normal control flow — register it as ordinary
-middleware, **before** the error handler:
-
-```js
-app.use((req, res) => res.status(404).json({ error: 'not found' }));   // 3 args
-app.use((err, req, res, next) => { … });                                // 4 args, last
-```
-
-Same for 401/403/404/422 produced deliberately in a handler — just respond:
-
-```js
-if (!user) return res.status(404).json({ error: 'not found' });
-```
-
-Reserve `next(err)` for things that went wrong, not for decisions you made.
-
-## 10. Pitfalls
-
-- **Handler mounted before the routes** → never runs (verified: default HTML page).
-- **Three parameters** (`(err, req, res)`) → treated as ordinary middleware, so it
-  runs for every request and responds to everything with 500.
-- **Default/rest parameters** → `fn.length` drops below 4; same bug, harder to see.
-- **A 4-arity function on a route** → silently skipped; the route 404s.
-- **No `return` before a second response attempt** → `ERR_HTTP_HEADERS_SENT`.
-- **Sending `err.stack` to clients** → information disclosure. In production Express
-  already hides it; your own handler must too.
-- **Not checking `res.headersSent`** → `ERR_HTTP_HEADERS_SENT` inside the error
-  handler, masking the original error.
-- **Forgetting `next(err)` in a router-scoped handler** → the app-level handler never
-  sees the error.
-- **Using the error handler as your only 404** → every unknown URL is logged as a
-  server error.
-
-## 11. Cheat sheet
-
-```js
-// signature — four arguments, no defaults
-app.use((err, req, res, next) => {
-  if (res.headersSent) return next(err);           // response already started
-  const status = err.status || err.statusCode || 500;
-  if (status >= 500) console.error(err);
-  res.status(status).json({ error: status >= 500 ? 'internal server error' : err.message });
-});
-
-// raise
-next(new Error('boom'));
-next(new HttpError(404, 'not found'));
-throw new HttpError(422, 'invalid', issues);       // sync or async (v5 catches both)
-
-// delegate between handlers
-app.use(loggerThenNext);
-app.use(responder);
-```
+You're sending a large export, and in the middle of it the database fails. The 200 has already gone out. You can't take it back. That's what `if (res.headersSent) return next(err)` is for: Express then cuts the connection, and the client notices that something's missing:
 
 ```
-position: after all routes AND after the 404
-arity:    4 exactly — no defaults, no rest
-4xx → message to client · 5xx → generic + log the stack
+curl: (18) transfer closed with outstanding read data remaining
 ```
+
+Without this line, you'd get a second error in the error handler.
+
+## 7. What should an error look like?
+
+For small APIs, `{"error": "…", "id": "…"}` is fine. The main thing is that it's **always the same**. For larger ones, there's a standard with the title "Problem Details" (RFC 9457): [topic 12](../12-restful-api-design/04-proper-status-codes.md).
+
+## In your language
+
+| | One place for all errors | Careful |
+|---|---|---|
+| FastAPI | `@app.exception_handler(MyError)` | |
+| Go | there isn't one: `if err != nil` in each place. A small wrapper around your handlers helps | a `panic` in your own goroutine ends the server |
+| Spring | `@RestControllerAdvice` | |
+| ASP.NET | `app.UseExceptionHandler()`, `IExceptionHandler` | `UseDeveloperExceptionPage` only at home |
+
+## Practice
+
+Your handler answers with `err.message` for everything under 500. What could be in it?
+
+<details>
+<summary>Answer</summary>
+
+Whatever any library has written: addresses of internal servers, file paths, parts of an SQL command, keys. "Under 500" says nothing about who made the error. The question isn't which number it has, but **whether you've written this text yourself, for a visitor**.
+
+</details>
+
+## Cheat sheet
+
+```
+(err, req, res, next)       four! At the very end
+throw new HttpError(404, …) for expected ones
+instanceof HttpError        only show texts of your own
+everything else             500, "something went wrong", with a number
+res.headersSent             → next(err)
+callbacks                   an error in there ends the server
+uncaughtException           write it down, then exit(1)
+```
+
+---
+
+[← 06. From others](./06-third-party-middleware.md) · [11 index](./README.md) · **Next:** [08. The order](./08-execution-order.md) →

@@ -1,340 +1,124 @@
 # Third-party middleware (cors, morgan, helmet)
 
-Three packages that go in almost every production Express app. They're ordinary
-middleware — same signature, same ordering rules — but they encode domain knowledge
-you don't want to rewrite.
+> "I have CORS switched on, so nobody else can use my API." Unfortunately not. Not at all, in fact.
 
-```bash
-npm install cors morgan helmet
+## 1. `cors`
+
+Your website runs at `shop.example`, your API at `api.example`. The browser says:
+
+```
+Access to fetch at 'https://api.example' from origin 'https://shop.example' has been blocked by CORS policy
 ```
 
-> Verified on cors **2.8.6**, morgan **1.12.1**, helmet **8.3.0**, Express 5.3.0.
-> Header values quoted below are the real ones.
-
-## 1. `cors` — who's allowed to call this API from a browser
-
-CORS is a **browser** rule: the server sends headers, the browser decides whether to
-let JavaScript read the response. `curl` ignores CORS entirely, which is why "it
-works in Postman".
+A browser doesn't let a website read answers from **other** addresses. Otherwise, any page that you open could read your online banking in the background. With CORS, the server says who's an exception:
 
 ```js
-const cors = require('cors');
-app.use(cors());                       // Access-Control-Allow-Origin: *
+import cors from 'cors';
+app.use(cors({ origin: ['https://shop.example'], maxAge: 600 }));     // before login, and before the routes
 ```
 
-```console
-$ curl -i -H 'Origin: https://evil.example' http://localhost:3484/data
-HTTP/1.1 200 OK
-Access-Control-Allow-Origin: *
+### What it doesn't do
+
+I sent a `POST` from `https://evil.example`, which isn't in the list:
+
+```
+HTTP/1.1 200 OK            ← no Access-Control-Allow-Origin
+POST ran: 1                ← but the code has run!
 ```
 
-### What `cors()` does without arguments
+CORS is a rule for **browsers**, about **reading**. It doesn't protect your server from `curl`, or from other programs. And some requests are carried out, and only the answer is hidden. The protection for your server is the [login](../../Security/19-authentication-and-authorization/).
 
-| Header | Value |
+### ⚠️ The line that you'll find on the internet
+
+```js
+app.use(cors({ origin: true, credentials: true }));       // ❌
+```
+
+"Then the error is gone." True. `origin: true` means: whoever asks is allowed. In my test:
+
+```
+Origin: https://evil.example
+→ Access-Control-Allow-Origin: https://evil.example
+→ Access-Control-Allow-Credentials: true
+```
+
+Together with cookies, **any website** can now read the data of your logged-in users. Depending on how your cookies are set (`SameSite`), the browser may still save you. Don't rely on it. Write down a list.
+
+More, with a picture: [topic 20](../../Security/20-api-security/03-the-browsers-rules.md).
+
+| Problem | Reason |
 |---|---|
-| `Access-Control-Allow-Origin` | `*` |
-| Preflight response | `204` (verified) |
-| `Access-Control-Allow-Methods` | `GET,HEAD,PUT,PATCH,POST,DELETE` |
-| `Access-Control-Allow-Headers` | echoed from `Access-Control-Request-Headers` |
-| `Vary` | `Access-Control-Request-Headers` |
+| works with `curl`, not in the browser | that's normal. Only browsers check |
+| `OPTIONS` gives 401 or 404 | `cors()` must be before login and routes |
+| the error only appears if something else is broken | your error answer has no CORS headers. `cors()` before everything |
+| allowed origin with `/` at the end | wrong: `https://shop.example`, without a slash |
 
-The preflight is handled for you:
-
-```console
-$ curl -i -X OPTIONS -H 'Origin: https://x.example' \
-       -H 'Access-Control-Request-Method: POST' \
-       -H 'Access-Control-Request-Headers: content-type' http://localhost:3484/data
-HTTP/1.1 204 No Content
-Access-Control-Allow-Origin: *
-Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE
-Vary: Access-Control-Request-Headers
-Access-Control-Allow-Headers: content-type
-```
-
-Note this bypasses the auto-generated `OPTIONS` response from the router — and, more
-importantly, **it fires before your catch-all 404**, which is the usual reason a
-preflight suddenly starts failing
-([Routing → HTTP methods](../10-routing/01-http-methods.md) §4).
-
-### Restricting origins
+## 2. `helmet`
 
 ```js
-const corsOptions = {
-  origin: ['https://app.example.com', 'https://admin.example.com'],
-  methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
-  credentials: true,               // needed for cookies / Authorization on cross-site
-  maxAge: 600,                     // cache the preflight for 10 minutes
-  exposedHeaders: ['x-total-count'],
-};
-
-app.use(cors(corsOptions));
-```
-
-Verified behaviour of an **array** origin — the header is only sent for allowed
-callers:
-
-```console
-allowed origin    → Access-Control-Allow-Origin: https://good.example   (1 header)
-disallowed origin → (no Access-Control-Allow-Origin header at all)      (0 headers)
-```
-
-**Careful with a plain string.** `origin: 'https://app.example.com'` always sends that
-value, whatever `Origin` the request came with — verified with a hostile origin:
-
-```console
-$ curl -i -H 'Origin: https://evil.example' http://localhost:3484/restricted
-Access-Control-Allow-Origin: https://app.example.com
-Access-Control-Allow-Credentials: true
-```
-
-That's still safe (the browser compares the header to its own origin and blocks the
-mismatch), but it's confusing when you test with `curl` and see a header you think
-shouldn't be there. Use an **array** or a **function** when you want the server to
-stay silent for unknown origins.
-
-`origin: true` reflects whatever the caller sent — verified:
-
-```console
-$ curl -i -H 'Origin: https://whatever.example' http://localhost:3485/reflect
-Access-Control-Allow-Origin: https://whatever.example
-Access-Control-Allow-Credentials: true
-```
-
-That's effectively `*` with credentials support. Fine for a public API that uses
-cookies to identify but not to authorise; dangerous if you correlate cookies with
-permissions.
-
-### `credentials: true` and the wildcard
-
-The spec forbids `Access-Control-Allow-Origin: *` together with credentials. So:
-
-```js
-app.use(cors({ origin: 'https://app.example.com', credentials: true }));
-```
-
-…not `origin: '*'`. If you need many origins with credentials, use a function:
-
-```js
-const allowlist = new Set(['https://app.example.com', 'https://admin.example.com']);
-
-app.use(cors({
-  credentials: true,
-  origin(origin, callback) {
-    if (!origin || allowlist.has(origin)) return callback(null, true);
-    callback(null, false);            // no CORS headers for this origin
-  },
-}));
-```
-
-`!origin` matters: same-origin requests and server-to-server calls send no `Origin`
-header and shouldn't be rejected.
-
-### Per-route CORS
-
-```js
-app.get('/public', cors(), handler);                                  // open
-app.get('/private', cors({ origin: 'https://app.example.com', credentials: true }), handler);
-```
-
-Route-level `cors()` **overrides** the global one for that route — verified: a global
-`cors()` plus a route-level `cors({origin: …, credentials: true})` produced the
-route-level headers. Don't mount both unless you mean it; duplicated CORS headers are
-a classic bug.
-
-### The preflight-only mount
-
-```js
-app.options('/*splat', cors());       // Express 5 wildcard syntax
-```
-
-Useful when preflights must succeed for routes that only accept `GET`/`POST`, and when
-your own catch-all 404 would otherwise swallow them.
-
-## 2. `morgan` — request logging
-
-```js
-const morgan = require('morgan');
-app.use(morgan('dev'));
-```
-
-```console
-GET /data 200 2.410 ms - 11
-OPTIONS /data 204 0.435 ms - 0
-GET /restricted 200 0.646 ms - 15
-```
-
-`dev` is coloured and terse: method, path, status, time, size.
-
-For production, `combined` is the Common Log Format most log processors understand:
-
-```console
-::ffff:127.0.0.1 - - [01/Nov/2026:17:41:37 +0000] "GET /data HTTP/1.1" 200 8 "-" "curl/7.88.1"
-```
-
-Predefined formats: `combined`, `common`, `dev`, `short`, `tiny`, and `:method :url`
-style custom strings.
-
-```js
-app.use(morgan(':method :url :status :res[content-length] - :response-time ms'));
-```
-
-### Custom tokens
-
-```js
-morgan.token('id', (req) => req.id);              // set by your request-id middleware
-morgan.token('user', (req) => req.user?.id ?? '-');
-
-app.use(morgan(':id :user :method :url :status :response-time ms'));
-```
-
-Order matters: the request-id middleware must be mounted **before** morgan, or the
-token is `undefined` on every line.
-
-### Skipping noise
-
-```js
-app.use(morgan('dev', {
-  skip: (req, res) => req.path === '/health' || res.statusCode < 400,
-}));
-```
-
-Two practical notes:
-
-- Morgan logs on `res.on('finish')` internally, so it captures the **final** status
-  and size — including responses produced by error handlers mounted after it.
-- It writes to stdout by default. In containers, that's what you want (the runtime
-  collects it); for files use `morgan(format, { stream: fs.createWriteStream(…) })`.
-
-## 3. `helmet` — security headers
-
-```js
-const helmet = require('helmet');
+import helmet from 'helmet';
 app.use(helmet());
 ```
 
-One line, eleven headers. Verified output:
+It sets a dozen headers that tell the browser to be careful: only HTTPS, don't guess types, don't show my page in a foreign frame. For an API that only sends JSON, most of them do little, but they cost nothing.
 
-```
-Content-Security-Policy: default-src 'self';base-uri 'self';font-src 'self' https: data:;
-  form-action 'self';frame-ancestors 'self';img-src 'self' data:;object-src 'none';
-  script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';
-  upgrade-insecure-requests
-Cross-Origin-Opener-Policy: same-origin
-Cross-Origin-Resource-Policy: same-origin
-Origin-Agent-Cluster: ?1
-Referrer-Policy: no-referrer
-Strict-Transport-Security: max-age=31536000; includeSubDomains
-X-Content-Type-Options: nosniff
-X-DNS-Prefetch-Control: off
-X-Download-Options: noopen
-X-Frame-Options: SAMEORIGIN
-X-Permitted-Cross-Domain-Policies: none
-X-XSS-Protection: 0
-```
+If you also send HTML pages: the strictest one, `Content-Security-Policy`, forbids scripts that are written directly in the page. If something stops working, **add an exception** for exactly this, and don't switch off everything.
 
-What each one buys you:
-
-| Header | Blocks |
-|---|---|
-| `Content-Security-Policy` | injected scripts; XSS impact |
-| `Strict-Transport-Security` | protocol downgrade to http (after first visit) |
-| `X-Frame-Options` (and CSP `frame-ancestors`) | clickjacking |
-| `X-Content-Type-Options: nosniff` | MIME-sniffing a `.png` as a script |
-| `Referrer-Policy` | leaking URLs to third parties |
-| `Cross-Origin-*-Policy` | cross-origin data leaks (Spectre-era isolation) |
-| `X-XSS-Protection: 0` | the *broken* legacy filter — off deliberately |
-
-### When the defaults break something
-
-CSP is the usual casualty: a page loading a CDN script or inline `<script>` will
-break. Configure it rather than deleting it:
+## 3. `morgan`
 
 ```js
-app.use(helmet({
-  contentSecurityPolicy: {
-    directives: {
-      ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-      'script-src': ["'self'", 'https://cdn.example.com'],
-    },
-  },
-}));
+import morgan from 'morgan';
+app.use(morgan('dev'));
 ```
 
-Or disable one component (verified: CSP header disappears, the other 6+ remain):
-
-```js
-app.use(helmet({ contentSecurityPolicy: false }));
+```
+GET /tasks 200 2.410 ms - 11
 ```
 
-`Strict-Transport-Security` on a local http server is harmless (browsers ignore it
-over plain http), but it's sticky: once a browser sees HSTS for a domain, it refuses
-http for `max-age`. Don't ship it to a domain you still serve over http.
+Nice while you're developing. On a server, I'd write [JSON lines](./03-application-level-middleware.md#2-a-log-that-you-can-use) instead, or use `pino-http`.
 
-## 4. Other middleware you'll meet
+⚠️ `morgan` writes down the whole address:
 
-| Package | Purpose | Note |
+```
+"GET /reset?token=secret HTTP/1.1" 200
+```
+
+With that, everyone who can read your log can reset other people's passwords.
+
+## 4. Others that you'll meet
+
+| | For | Careful |
 |---|---|---|
-| `compression` | gzip/deflate responses | mount early; skip for `text/event-stream` |
-| `express-rate-limit` | per-IP/per-key limits | needs `trust proxy` behind a proxy |
-| `cookie-parser` | parse `Cookie` header into `req.cookies` | Express doesn't do it natively |
-| `express-session` | server-side sessions | needs a store in production |
-| `multer` | `multipart/form-data` uploads | the only body type Express doesn't parse |
-| `express-validator` | validation middleware | pairs nicely with route params |
-| `hpp` | HTTP parameter pollution | dedupes repeated query params |
-| `serve-favicon` | `/favicon.ico` | avoids a 404 per page load |
+| `express-rate-limit` | "at most 100 per minute" | counts per process. With four processes, it's 400. Needs the right [`trust proxy`](./03-application-level-middleware.md). [Topic 20](../../Security/20-api-security/04-limits-and-abuse.md) |
+| `compression` | smaller answers: 59 KB became 5 KB in my test | often nginx or the CDN does it already |
+| `cookie-parser` | reading cookies | |
+| `express-session` | staying logged in | ⚠️ its default store is only for development: it's in memory, and gone after each restart |
+| `multer` | uploads | set limits |
 
-The install-and-mount ritual is identical for all of them, which is the point of the
-middleware model.
+Each one is somebody else's code that sees every request, with all passwords. [Two minutes of checking](../../npm/01-what-is-npm-yarn-pnpm.md) are well spent. And some you can write yourself in five lines.
 
-## 5. Ordering these three
+## In your language
 
-```js
-app.use(helmet());          // headers must exist even on error responses
-app.use(morgan('combined')); // log everything, including failures
-app.use(cors(opts));         // needed on preflights, before routes
-```
+| | CORS | Headers |
+|---|---|---|
+| FastAPI | `CORSMiddleware` | `secure`, or by hand |
+| Go | `rs/cors` | by hand, `unrolled/secure` |
+| Spring | `@CrossOrigin`, better: globally in Spring Security | Spring Security does it by default |
+| ASP.NET | `AddCors`, `UseCors` | `UseHsts`, the rest by hand |
 
-- **helmet first** so its headers are present on 404s and 500s too.
-- **morgan early** so it sees the final status of every request.
-- **cors before routes and before any catch-all 404** so preflights never fall into
-  your 404 handler.
+The dangerous combination exists everywhere: "allow all origins" plus "with cookies".
 
-## 6. Pitfalls
-
-- **Testing CORS with `curl`** — no browser, no enforcement. Use the browser's network
-  tab (requests blocked by CORS appear with no response body).
-- **`origin: '*'` + `credentials: true`** — spec-invalid; browsers reject the
-  response. Use an explicit origin.
-- **A catch-all 404 above `cors()`** — preflights get 404 and the real request never
-  happens.
-- **Two `cors()` mounts** producing duplicate `Access-Control-Allow-Origin` headers —
-  some proxies and browsers treat duplicates as invalid.
-- **Forgetting `Vary: Origin`** when the allowed origin depends on the request →
-  caches serve the wrong CORS headers. `cors()` sets the other `Vary`; if you write
-  your own origin function, add it.
-- **morgan before the request-id middleware** → `:id` is `undefined`.
-- **Logging in production with `dev` format** → coloured, unparseable lines.
-- **Disabling all of helmet** because CSP broke a page → you lose HSTS, nosniff, and
-  the rest. Disable the one directive.
-
-## 7. Cheat sheet
-
-```js
-app.use(helmet());                                     // 11 headers
-app.use(helmet({ contentSecurityPolicy: false }));     // drop CSP only
-app.use(morgan('dev'));                                // coloured, for dev
-app.use(morgan('combined'));                           // CLF, for prod
-app.use(morgan('tiny', { skip: (req) => req.path === '/health' }));
-morgan.token('id', (req) => req.id);
-
-app.use(cors());                                       // ACAO: *
-app.use(cors({ origin: ['https://a.example'], credentials: true }));
-app.options('/*splat', cors());                        // express 5 preflight catch-all
-```
+## Cheat sheet
 
 ```
-cors → browser-enforced, before routes and before the 404
-helmet → first, so error responses carry the headers too
-morgan → after request-id, before routes
+cors({ origin: ['https://…'] })     a list. Before login and routes
+origin: true + credentials          never
+CORS protects                       your users, not your server
+helmet()                            one line, no disadvantage
+morgan                              logs tokens in addresses
+express-session                     needs a real store in production
 ```
+
+---
+
+[← 05. Included in Express](./05-built-in-middleware.md) · [11 index](./README.md) · **Next:** [07. Errors](./07-error-handling-middleware.md) →

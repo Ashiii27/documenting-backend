@@ -1,291 +1,80 @@
 # Built-in middleware
 
-Express ships with five middleware factories. They're re-exports of `body-parser` and
-`serve-static`, so **you don't install anything extra** — despite what many tutorials
-still say.
+> One line, and your website has pictures. One dot too many in it, and the whole world can read your source code.
 
-```js
-express.json()          // application/json → req.body
-express.urlencoded()    // form posts    → req.body
-express.static()        // serve files from a directory
-express.raw()           // any type       → Buffer (webhooks)
-express.text()          // text/plain     → string
-```
+## 1. What's included
 
-> Verified on Express 5.3.0 / Node v22.22.3, including the exact error payloads.
-
-## 1. `express.json()`
-
-```js
-app.use(express.json());
-```
-
-```console
-$ curl -X POST -H 'content-type: application/json' -d '{"a":1}' http://localhost:3486/late
-{"body":{"a":1}}
-```
-
-### Options that matter
-
-```js
-app.use(express.json({
-  limit: '1mb',                                        // default 100kb — verified
-  strict: true,                                        // only objects/arrays at top level
-  type: ['application/json', 'application/vnd.api+json'],
-  verify: (req, res, buf) => { req.rawBody = buf; },   // raw bytes for signature checks
-}));
-```
-
-| Option | Default | Notes |
-|---|---|---|
-| `limit` | `100kb` | verified: 150 KB → 413, 90 KB → 200 |
-| `strict` | `true` | `false` also accepts `"string"`, `42`, `null` as the whole body |
-| `type` | `application/json` | media types to parse; add vendor types here |
-| `inflate` | `true` | `false` rejects compressed bodies |
-| `verify` | — | `(req, res, buf)` before parsing — the only way to keep raw bytes |
-
-### What it rejects, and how
-
-Bad JSON never reaches your handler; the parser throws and Express's error path takes
-over:
-
-```console
-$ curl -i -X POST -H 'content-type: application/json' -d '{"a":' http://localhost:3481/echo
-HTTP/1.1 400 Bad Request
-Content-Type: text/html; charset=utf-8
-
-<pre>SyntaxError: Unexpected end of JSON input
-```
-
-```console
-$ curl -X POST -H 'content-type: application/json' --data-binary @150kb.json …
-413  <pre>PayloadTooLargeError: request entity too large
-```
-
-The thrown error carries machine-readable fields:
-
-```
-{ statusCode: 400, type: 'entity.parse.failed', body: '{"a":' }
-{ status: 413, type: 'entity.too.large', limit: 102400, expected: 153608 }
-```
-
-Which is why one small error handler (note 07) turns ugly HTML into sane JSON:
-
-```js
-app.use((err, req, res, next) => {
-  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'malformed JSON' });
-  if (err.type === 'entity.too.large')    return res.status(413).json({ error: 'body too large' });
-  next(err);
-});
-```
-
-### Three ways to get `undefined`
-
-Verified — all three leave `req.body` undefined in Express 5:
-
-| Request | `req.body` |
+| | For |
 |---|---|
-| no parser mounted | `undefined` |
-| parser mounted, no/other `Content-Type` | `undefined` |
-| parser mounted, JSON content type, **empty** body | `undefined` |
+| `express.json()` | JSON in the [body](../10-routing/04-request-body.md) |
+| `express.urlencoded({ extended: false })` | HTML forms |
+| `express.raw()`, `express.text()` | bytes, plain text. For webhooks |
+| `express.static('folder')` | files |
 
-Express 4 gave `{}` in these cases, which is why old code does `req.body.foo` and
-crashes with "Cannot read properties of undefined".
+If a tutorial tells you to `npm install body-parser`: not needed since 2017.
 
-## 2. `express.urlencoded()`
-
-For HTML form submissions (`application/x-www-form-urlencoded`):
+## 2. Files
 
 ```js
-app.use(express.urlencoded({ extended: false }));
+app.use('/assets', express.static(path.join(import.meta.dirname, 'public')));
 ```
 
-```console
-$ curl -X POST -H 'content-type: application/x-www-form-urlencoded' -d 'a=1&b=2' http://localhost:3473/tasks
-{"verb":"POST","body":{"a":"1","b":"2"}}
-```
+`GET /assets/style.css` now gives you `public/style.css`, with the right type. And with a fingerprint (`ETag`): if the browser has the file already, the answer is a `304` without content.
 
-Everything is a **string** — forms have no types. And `extended` decides what
-bracketed names do:
-
-```console
-flat   (extended: false)  a[b]=1&c=2  →  {"a[b]":"1","c":"2"}
-nested (extended: true )  a[b]=1&c=2  →  {"a":{"b":"1"},"c":"2"}
-```
-
-- `false` → Node's `querystring`: flat, no nesting, no prototype-pollution surface.
-  **Default to this.**
-- `true` → `qs`: nested objects, for `user[address][city]` style forms.
-
-Same default and same advice as the `req.query` parser
-([Routing → Query strings](../10-routing/03-query-strings.md)).
-
-## 3. `express.static()` — serving files
+### ⚠️ Never the project folder
 
 ```js
-app.use(express.static('public'));
+app.use(express.static('.'));          // ❌
 ```
-
-`GET /style.css` → `public/style.css`, with content type, `ETag`, `Last-Modified`, and
-conditional-request support. Verified headers with `maxAge: '1h'`:
 
 ```console
-$ curl -I http://localhost:3483/style.css
-HTTP/1.1 200 OK
-Cache-Control: public, max-age=3600, immutable
-Last-Modified: Sun, 01 Nov 2026 17:39:26 GMT
-ETag: W/"f-1a19831db07"
-Content-Type: text/css; charset=utf-8
+$ curl http://localhost:3000/package.json
+{"name":"shop","dependencies":{…}}
+$ curl http://localhost:3000/server.js
+import express from 'express'; …
 ```
 
-And the `304` path, which is what makes caching actually work:
+Everything's there: your code, your backups, `users-export.csv`. Only names with a dot at the beginning, such as `.env`, are left out. So: **a folder of its own, with nothing in it except what's meant for everyone.**
 
-```console
-$ curl -H 'If-None-Match: W/"f-1a19831db07"' -o /dev/null -w "%{http_code}" http://localhost:3483/style.css
-304
+Express stops attempts to get out of the folder (`/../server.js`, also written as `%2e%2e%2f`): 404 in my test. But it does follow **symbolic links** to other places.
+
+### ⚠️ Why does it work here, and not on the server?
+
+`express.static('public')` means: `public`, seen from the folder **in which you've typed `node`**. Not from the file with the code. I started the same program from two places:
+
+```
+from /home/ada/shop   200
+from /                404
 ```
 
-### Mount under a prefix for assets
+A server is often started from somewhere else. With `import.meta.dirname` (in CommonJS: `__dirname`), it doesn't matter any more.
+
+### How long may the browser keep it?
 
 ```js
-app.use('/static', express.static('public'));       // /static/style.css
+express.static(folder, { maxAge: '1y', immutable: true })
 ```
 
-This keeps paths namespaced and lets you give assets a different cache policy from
-your HTML:
+Only for files with a changing name, such as `app.3f9c1a.js`, which is what tools like Vite make. If you do that for `index.html`, your visitors will see the old page for a year, and **there's no way for you to call it back**.
 
-```js
-app.use('/assets', express.static('public/assets', { maxAge: '1y', immutable: true }));
-```
+## 3. Should your backend send files at all?
 
-Hashed filenames (`app.3f9c1a.js`) plus `immutable` is the standard production setup —
-the browser won't even revalidate.
+For a small app: sure. When it grows, a CDN or nginx does it better, and your Node process has its time for the things that only it can do. For files from users, there are [other rules](../../BeyondREST/26-realtime-webhooks-uploads/), and the first one is: not into the `public` folder.
 
-### Options
+## 4. Which one's first?
 
-| Option | Default | Effect |
-|---|---|---|
-| `maxAge` | `0` | cache lifetime; `'1h'`, `'7d'`, or ms. Sets `Cache-Control` |
-| `immutable` | `false` | adds `immutable` to `Cache-Control` |
-| `etag` | `true` | weak ETag from size + mtime (verified format `W/"f-1a19…"`) |
-| `lastModified` | `true` | `Last-Modified` header |
-| `index` | `'index.html'` | file served for directory requests; `false` disables |
-| `dotfiles` | `'ignore'` | `'allow'`, `'deny'` (403), `'ignore'` (404) |
-| `redirect` | `true` | `/sub` → `301` → `/sub/` (verified) |
-| `fallthrough` | `true` | on miss, `next()` instead of responding |
-| `setHeaders` | — | `(res, path, stat) => {}` hook to add headers |
-| `extensions` | `false` | `/about` also tries `about.html` |
+If an address exists as a file and as a route, the first one gets it. I'd put files **behind** the API and under their own beginning (`/assets`). Otherwise, Express looks on the disk for a file called `api/tasks` at every single API request.
 
-Verified behaviours:
-
-```console
-$ curl -o /dev/null -w "%{http_code}" http://localhost:3483/.secret
-404                                  ← dotfiles: 'ignore'
-
-$ curl -o /dev/null -w "%{http_code} -> %{redirect_url}" http://localhost:3490/sub
-301 -> http://localhost:3490/sub/    ← directory redirect
-
-$ curl -I http://localhost:3490/sub/file.txt | grep -i x-from-static
-x-from-static: yes                   ← setHeaders ran
-```
-
-### Traversal is blocked
-
-```console
-$ curl --path-as-is "http://localhost:3490/../package.json"
-404
-$ curl "http://localhost:3490/%2e%2e/package.json"
-404
-```
-
-`express.static` refuses to serve outside its root, in both raw and encoded form. Don't
-"protect" it yourself with string checks — that's how people reintroduce the bug.
-
-### `fallthrough: false` — 404 instead of `next()`
-
-```js
-app.use('/strict', express.static('public', { fallthrough: false }));
-```
-
-```console
-$ curl http://localhost:3490/strict/nope
-{"via":"error handler","status":404,
- "message":"ENOENT: no such file or directory, stat '/tmp/mw/public/nope'"}
-```
-
-Useful when a mount *is* a file tree and a miss should be a hard 404. Two cautions:
-
-- It reaches your **error handler**, so make sure that handler maps `err.status` and
-  doesn't leak the message — the default message contains an absolute filesystem path.
-- With `fallthrough: false`, later routes for the same prefix never run.
-
-## 4. Order relative to routes
-
-Static is just middleware, so **whoever is registered first wins**:
-
-```js
-app.get('/style.css', (req, res) => res.type('text/plain').send('route wins'));
-app.use(express.static('public'));
-```
-
-```console
-$ curl http://localhost:3490/style.css
-route wins
-```
-
-Reverse the two lines and the file is served instead. This is also how people
-unknowingly expose files: a static mount at `/` placed above the API routes will serve
-`package.json`-ish paths if the directory layout is wrong. Mount static at a
-**prefix**, and mount it after the routes you care about.
-
-## 5. `express.raw()` and `express.text()`
-
-```js
-app.use(express.text());                                        // text/plain → string
-app.post('/hook', express.raw({ type: 'application/json' }), …); // → Buffer
-```
-
-```console
-$ curl -X POST -H 'content-type: text/plain' -d 'raw text here' http://localhost:3477/text
-{"body":"raw text here","typeof":"string"}
-```
-
-`express.raw` is the webhook middleware: Stripe/GitHub/Slack sign the raw bytes, so
-you need the `Buffer` untouched. Because `express.json()` consumes the stream, a
-global JSON parser mounted before a webhook route **breaks the signature** — mount
-`express.raw` on that specific route, before any global parser, or mount the global
-parser with a `type` that excludes it.
-
-## 6. Pitfalls
-
-- **`express.json()` after the routes** → `req.body` undefined (note 08).
-- **Expecting `{}`** — Express 5 gives `undefined` when nothing matched.
-- **Default 100kb limit** on an upload endpoint → 413. Raise it *there*, not globally.
-- **Both parsers, `extended: true`** — nesting enables prototype-pollution tricks.
-- **`express.static('public')` at root** → `/index.html` and anything else in that
-  folder becomes public. Mount under a prefix.
-- **Static before route handlers** → your route can be shadowed by a file.
-- **`fallthrough: false` + a permissive error handler** → absolute paths in responses.
-- **`maxAge: '1h'` on HTML** → users see stale pages; cache static assets, not
-  documents.
-- **Double parsing** (global + router-level `express.json()`) — the second sees an
-  empty stream.
-
-## 7. Cheat sheet
-
-```js
-app.use(express.json());                                   // 100kb
-app.use(express.json({ limit: '1mb', type: ['application/json','application/vnd.api+json'] }));
-app.use(express.urlencoded({ extended: false }));
-app.use(express.static('public'));
-app.use('/assets', express.static('public/assets', { maxAge: '1y', immutable: true }));
-app.use('/files', express.static('files', { fallthrough: false }));
-app.use(express.text());
-app.post('/webhook', express.raw({ type: 'application/json' }), handler);
-```
+## Cheat sheet
 
 ```
-json errors:  err.type === 'entity.parse.failed'  → 400
-              err.type === 'entity.too.large'     → 413
-static:       ETag + Last-Modified + 304 for free; traversal blocked
+express.json()                 bodies, 100 KB
+express.static(path.join(import.meta.dirname, 'public'))
+never static('.')              everything's public then
+/assets                        a beginning of its own
+maxAge: '1y'                   only for names like app.3f9c1a.js
 ```
+
+---
+
+[← 04. For a part of it](./04-router-level-middleware.md) · [11 index](./README.md) · **Next:** [06. From others](./06-third-party-middleware.md) →

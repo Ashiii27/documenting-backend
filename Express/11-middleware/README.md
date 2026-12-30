@@ -1,125 +1,76 @@
 # Middleware
 
-A **middleware** is a function that receives the request before (or instead of)
-your route, does something, and passes control on:
+> Every request should be logged. Every one needs a login check. Every error should become a clean answer. Do you write that into 60 functions? And who thinks of it in the 61st?
+
+> **Verification:** everything was run with Express 5.3, helmet 9, cors 2.8, morgan 1.12 and Node.js 26.15.
+
+## Notes
+
+| # | Note | The thing courses forget |
+|---|---|---|
+| 1 | [What is middleware?](./01-what-is-middleware.md) | `return` isn't decoration |
+| 2 | [`next()`](./02-next-function.md) | code after it runs too early |
+| 3 | [For the whole app](./03-application-level-middleware.md) | whose IP address is `req.ip`? |
+| 4 | [For a part of it](./04-router-level-middleware.md) | the route that's public by accident |
+| 5 | [Included in Express](./05-built-in-middleware.md) | how to publish your source code with one line |
+| 6 | [From others: cors, helmet, morgan](./06-third-party-middleware.md) | CORS doesn't protect your server |
+| 7 | [Errors](./07-error-handling-middleware.md) | one error that ends everything |
+| 8 | [The order](./08-execution-order.md) | the whole stack, and why it's like that |
+
+**New to this?** 1, 2, 7 and 8 are the core.
+
+## The idea
+
+Think of an airport. Before you get to your plane, you pass through several stations. Each one does **one** thing. Each one can let you through, or send you away. And the plane doesn't have to check any passports.
+
+```mermaid
+flowchart LR
+  r["request"] --> a["number<br/>and log"] --> b{{"logged in?"}}
+  b -->|"yes"| c["read<br/>the body"] --> h["your<br/>function"] --> o["answer"]
+  b -->|"no"| x["401"]
+  h -.->|"error"| e["error<br/>handler"]
+  class h good
+  class x,e bad
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
+A station is a function with three parameters:
 
 ```js
-function middleware(req, res, next) {
-  console.log(req.method, req.url);
-  next();                       // ← hand off to the next function in the stack
-}
-```
-
-Everything in Express is middleware. Routes are middleware. Routers are middleware.
-The JSON body parser is middleware. Even the 404 handler is middleware. Once this
-clicks, Express stops being a pile of magic and becomes **an ordered array of
-functions**.
-
-> Verified on Express **5.3.0**, cors **2.8.6**, morgan **1.12.1**, helmet
-> **8.3.0**, Node **v22.22.3**. Every transcript below came from running these
-> servers and calling them with `curl`.
-
-## The stack
-
-```
-  request
-     │
-     ▼
- ┌─────────────────────────────────────────────────────────┐
- │ 1  express.json()          parse the body               │
- │ 2  morgan('dev')           log the request               │
- │ 3  helmet()                security headers              │
- │ 4  cors()                  CORS headers                  │
- │ 5  myAuth                → req.user, or 401 + stop       │
- │ 6  app.use('/api', apiRouter)                            │
- │        └─ router.use(rateLimit)                          │
- │        └─ router.get('/users/:id', handler)              │
- │ 7  app.use(notFound)       404 for anything unmatched    │
- │ 8  app.use((err,req,res,next) => …)   errors from 1–7    │
- └─────────────────────────────────────────────────────────┘
-     │
-     ▼
-  response
-```
-
-Two rules govern the whole diagram:
-
-1. **Order = registration order.** Nothing "just happens"; a function runs because
-   it was registered before the one that follows it.
-2. **A function either ends the response or calls `next()`.** Do neither and the
-   request hangs forever.
-
-## The nine notes
-
-| # | Note | Answers |
-|---|------|---------|
-| 01 | [What is middleware?](./01-what-is-middleware.md) | the signature, the categories, what it's for |
-| 02 | [`next()`](./02-next-function.md) | `next()`, `next('route')`, `next('router')`, `next(err)` |
-| 03 | [Application-level](./03-application-level-middleware.md) | `app.use`, path prefixes, route handlers |
-| 04 | [Router-level](./04-router-level-middleware.md) | `router.use`, `router.param`, scoping |
-| 05 | [Built-in middleware](./05-built-in-middleware.md) | `express.json`, `urlencoded`, `static` |
-| 06 | [Third-party](./06-third-party-middleware.md) | `cors`, `morgan`, `helmet` |
-| 07 | [Error-handling](./07-error-handling-middleware.md) | the 4-argument signature, `err.status`, `headersSent` |
-| 08 | [Execution order](./08-execution-order.md) | why your body is `undefined`, why the 404 wins |
-
-## The same app, in the order you'd build it
-
-```js
-const express = require('express');
-const cors = require('cors');
-const morgan = require('morgan');
-const helmet = require('helmet');
-
-const app = express();
-
-// 1. infrastructure — no dependencies on anything below
-app.use(helmet());                       // security headers
-app.use(morgan('dev'));                  // logging
-app.use(cors());                         // CORS
-app.use(express.json());                 // req.body
-
-// 2. request enrichment
-app.use(requestId);                      // req.id for logs
-app.use(requireAuth);                    // req.user
-
-// 3. routes
-app.use('/api', apiRouter);
-
-// 4. nothing matched → 404 (still middleware, still ordered)
-app.use((req, res) => res.status(404).json({ error: 'not found' }));
-
-// 5. errors — MUST be last, and MUST have four arguments
-app.use((err, req, res, next) => {
-  req.log?.error(err);
-  res.status(err.status || 500).json({ error: err.message });
+app.use((req, res, next) => {
+  console.log(req.method, req.originalUrl);
+  next();                         // let through
 });
-
-app.listen(3000);
 ```
 
-Every line there is a middleware. Reading top to bottom **is** reading the request
-pipeline.
+That's all there is to it. `express.json()`, routers, the 404 at the end: they're all functions in a long list, and Express goes through it from top to bottom.
 
-## Three things that go wrong in every project
+## Try it
 
-```
-1.  app.use(express.json())  placed AFTER the routes
-    → req.body is undefined in every handler     (note 08)
+[`examples/stack.mjs`](./examples/stack.mjs) is a complete stack for a real API, in 90 lines:
 
-2.  next() never called in one middleware
-    → the request hangs; curl times out with exit 28  (note 02)
-
-3.  The error handler placed before the routes
-    → errors fall through to Express's default HTML page  (note 07)
+```console
+$ cd Express/11-middleware/examples && npm install && npm start
+$ curl -i http://localhost:3000/account                                         # 401
+$ curl -i -H 'authorization: Bearer token-bob' http://localhost:3000/account    # 200
+$ curl -i http://localhost:3000/payment                                         # what does the visitor see, and what's in the log?
 ```
 
-All three are verified failures, quoted with their real output in the notes.
+## In your language
 
-## Where this fits
+Every framework has it, only the name is different:
 
-- [Express → Routing](../10-routing/) — routing is the part of the stack that
-  matches a path; middleware is everything else.
-- [`node:http` request handling](../../Foundations/07-builtin-node-modules/03-http.md)
-  — what a middleware chain is replacing.
-- [Asynchronous JavaScript](../../JavaScript/06-async-javascript/) — handlers and
-  middleware are async, and Express 5 finally catches rejected promises.
+| | Name | What it looks like |
+|---|---|---|
+| Express | middleware | `(req, res, next) => { …; next(); }` |
+| Go | middleware | `func(next http.Handler) http.Handler` |
+| FastAPI | middleware, dependencies | `@app.middleware("http")`, `Depends(login)` |
+| Spring | filter, interceptor | `doFilterInternal(req, res, chain)` |
+| ASP.NET | middleware | `app.Use(async (ctx, next) => { …; await next(); })` |
+
+There's one important difference: in all of the others, you can do something **before and after** in the same function. In Express you can't. [Note 2](./02-next-function.md) shows why.
+
+---
+
+[← 10. Routing](../10-routing/) · [Express](../README.md) · **Next:** [01. What is middleware?](./01-what-is-middleware.md) →

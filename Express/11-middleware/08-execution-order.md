@@ -1,315 +1,113 @@
 # Execution order (the middleware stack)
 
-There is exactly one rule:
+> You've written everything correctly. Every line. Only in the wrong order.
 
-> **Middleware runs in the order it was registered.**
+## 1. From top to bottom
 
-No priorities, no annotations, no dependency resolution. `app.use(a); app.use(b);`
-means a then b, for every request that reaches them. Everything confusing about
-Express ordering follows from this plus one more fact: **a middleware that sends a
-response stops the chain** — unless it also calls `next()`.
-
-> Verified on Express 5.3.0 / Node v22.22.3. The trails below are real responses.
-
-## 1. A traced request
+There's only one rule: **what's registered first runs first.** No priorities, no magic. If somebody answers, it's over. If nobody does, it reaches the end.
 
 ```js
-const app = express();
-const step = (name) => (req, res, next) => {
-  req.trail = (req.trail || []).concat(name);
-  next();
-};
-
-app.use(step('1-app-global'));                    // every request
-app.use(['/api', '/admin'], step('2-prefix'));    // only under /api or /admin
-app.use(express.json());
-app.use('/api', step('3-mounted-at-api'));
-
-const r = express.Router();
-r.use(step('4-router-use'));
-r.get('/users/:id', step('5-route-mw'), (req, res) => res.json({ trail: req.trail }));
-app.use('/api', r);
-
-app.use(step('6-after-router'));
-app.use((req, res) => res.status(404).json({ trail: req.trail, note: '404' }));
+app.use(a);
+app.get('/tasks', b, c);
+app.use(d);
 ```
 
-Two requests to the same address, with different methods, take different ways out:
+| Request | What runs |
+|---|---|
+| `GET /tasks` | a, b, c. If `c` answers, `d` never runs |
+| `GET /other` | a, d |
+| an error in `b` | the error handler, and nothing in between |
+
+## 2. A good order, and the reasons
+
+```js
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+
+app.use(requestId);                          // 1
+app.use(accessLog);                          // 2
+app.use(helmet());                           // 3
+app.use(cors({ origin: ALLOWED }));          // 4
+app.get('/health', (req, res) => res.send('ok'));   // 5
+app.use(limit);                              // 6
+app.use('/webhooks', webhooks);              // 7
+app.use('/api', requireLogin, express.json({ limit: '100kb' }), api);   // 8
+app.use((req, res) => res.status(404).json({ error: 'not found' }));    // 9
+app.use(errorHandler);                       // 10
+```
+
+| | Why there? |
+|---|---|
+| 1 number | everything after it wants to log it |
+| 2 log | should also see the requests that are refused later |
+| 3, 4 headers | error answers need them as well. Otherwise the browser shows a CORS error, and hides the real one |
+| 5 health | is asked every few seconds. Without login, without a limit |
+| 6 limit | as early as possible: refusing should be cheap |
+| 7 webhooks | need the unchanged bytes, before `express.json()` |
+| 8 login **before** the body | strangers can't make me read and take apart their data |
+| 9 404 | if really nobody was responsible |
+| 10 errors | catches everything that's above it |
 
 ```mermaid
-flowchart TD
-  get["GET /api/users/7"] --> s1
-  post["POST /api/users/7"] --> s1
-  s1["1-app-global<br/>2-prefix<br/>3-mounted-at-api<br/>4-router-use"] --> q{{"a route for this<br/>method and path?"}}
-  q -->|"GET: yes"| s5["5-route-mw"] --> ok["200, and the chain stops here"]
-  q -->|"POST: no, keep going"| s6["6-after-router"] --> nf["404"]
-  class ok good
-  class nf bad
+flowchart LR
+  a["1, 2<br/>number, log"] --> b["3, 4<br/>headers"] --> c{{"6 too many?"}} -->|"no"| d{{"8 logged in?"}} -->|"yes"| e["body"] --> f["route"]
+  c -->|"yes"| c1["429"]
+  d -->|"no"| d1["401"]
+  class f good
+  class c1,d1 bad
   classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
   classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
 ```
 
-Verified results — the `trail` array is the execution order:
+The principle: **cheap things first, expensive things late, and as many as possible sent away before that.** A runnable version: [`stack.mjs`](./examples/stack.mjs).
 
-| Request | Which middleware ran | Responded with |
-|---|---|---|
-| `GET /api/users/7` | 1, 2, 3, 4, **5** | the route (200) |
-| `POST /api/users/7` | 1, 2, 3, 4, **6** | 404 |
-| `GET /api/nope` | 1, 2, 3, 4, **6** | 404 |
-| `GET /admin/x` | 1, 2, **6** | 404 |
-| `GET /other` | 1, **6** | 404 |
+## 3. If something's wrong
 
-Read the first two rows carefully — they differ by **one HTTP method**:
-
-```console
-$ curl http://localhost:3495/api/users/7
-{"trail":["1-app-global","2-prefix","3-mounted-at-api","4-router-use","5-route-mw"]}
-
-$ curl -X POST http://localhost:3495/api/users/7
-{"trail":["1-app-global","2-prefix","3-mounted-at-api","4-router-use","6-after-router"],"note":"404"}
-```
-
-The `POST` reached everything up to the route, found no matching handler (the route
-is `.get`), and kept falling forward into the 404. Middleware matched before the
-route in both cases; only the route itself differed.
-
-And note what's **absent** from row 1: `6-after-router` never ran, because the route
-sent a response. That's the whole mental model in one line — *the stack stops where
-the response is sent*.
-
-## 2. `use` vs route registration, in one picture
-
-```
-app.use(A)               A: all methods, all paths
-app.use('/api', B)       B: all methods, paths starting with /api
-app.get('/api/x', C)     C: GET only, exactly /api/x
-app.use(D)               D: everything that hasn't responded yet
-
-GET  /api/x      → A, B, C          (C responds, D never runs)
-POST /api/x      → A, B, D          (no POST route → falls to D)
-GET  /apix       → A, D             (/api prefix doesn't match /apix)
-GET  /other      → A, D
-```
-
-## 3. The five ordering bugs
-
-### (a) Body parser after the routes
-
-```js
-app.post('/early', (req, res) => res.json({ body: req.body ?? 'undefined' }));
-app.use(express.json());                        // ← too late
-```
-
-```console
-$ curl -X POST -H 'content-type: application/json' -d '{"a":1}' http://localhost:3486/early
-{"body":"undefined","typeof":"undefined"}
-```
-
-Move the parser above the route and the identical request parses to `{"a":1}`.
-
-### (b) 404 handler above the routes
-
-```js
-app.use((req, res) => res.status(404).json({ note: 'early 404 caught it' }));
-app.get('/users', (req, res) => res.json({ users: [] }));
-```
-
-```console
-$ curl http://localhost:3496/users
-{"note":"early 404 caught it"}
-```
-
-Every endpoint in the app now returns 404 — including the ones that exist. Verified,
-and verified fixed by moving the same line to the end:
-
-```console
-$ curl http://localhost:3497/users   →  {"users":[]}
-$ curl http://localhost:3497/nope    →  {"note":"late 404"}
-```
-
-### (c) Error handler above the routes
-
-```js
-app.use('/after', (err, req, res, next) => res.status(500).json({ caught: true }));  // too early
-app.get('/after/fail', (req, res, next) => next(new Error('uncaught')));
-```
-
-```console
-$ curl http://localhost:3486/after/fail
-status=500
-<!DOCTYPE html> … <pre>Error: uncaught
-```
-
-The custom handler never ran; Express's default HTML page answered. Error handlers
-must come **after** everything that can fail.
-
-### (d) Auth middleware below a route in a router
-
-```js
-router.get('/admin', adminHandler);   // ← no auth, registered first
-router.use(requireAuth);              // applies only to what comes after
-router.get('/orders', ordersHandler);
-```
-
-`/admin` is now public. Nothing errors; nothing logs. This is the most dangerous
-ordering bug because the symptom is silence.
-
-### (e) Static files above the API routes
-
-```js
-app.use(express.static('public'));     // ← can shadow anything below it
-app.get('/style.css', handler);
-```
-
-Verified the reverse: put the route first and the route wins.
-
-```console
-$ curl http://localhost:3490/style.css
-route wins
-```
-
-`express.static` calls `next()` on a miss, so it only shadows paths that exist as
-files — which is exactly the case you don't notice until a file named `api.json` ships
-in `public/`.
-
-## 4. The canonical order
-
-```js
-// 1 — infrastructure: must see every request, including failures
-app.disable('x-powered-by');
-app.set('trust proxy', 1);
-app.use(helmet());                    // headers on 404s and 500s too
-app.use(requestId);                   // ids for logs and error responses
-app.use(morgan(prod ? 'combined' : 'dev'));   // after requestId, so tokens work
-app.use(cors(corsOptions));           // before routes and before the 404
-
-// 2 — parsers: routes read the results
-app.use(express.json({ limit: '100kb' }));
-app.use(express.urlencoded({ extended: false }));
-
-// 3 — auth: after parsing (login needs a body), before routes
-app.use('/api', requireAuth);
-
-// 4 — routes
-app.use('/api/v1', apiRouter);
-app.get('/', homePage);
-app.use('/assets', express.static('public/assets', { maxAge: '1y', immutable: true }));
-
-// 5 — nothing matched
-app.use((req, res) => res.status(404).json({ error: 'not found' }));
-
-// 6 — errors from everything above
-app.use(errorLogger);
-app.use(errorResponder);
-```
-
-| Position | Why exactly there |
+| You see | Look for |
 |---|---|
-| helmet first | error responses need the headers too |
-| requestId before morgan | log lines carry the id |
-| cors before 404 | preflights must not hit your 404 |
-| parsers before routes | `req.body` is `undefined` otherwise |
-| auth after parsers | login/registration endpoints read the body |
-| static after API routes | a stray file can't shadow an endpoint |
-| 404 last-but-one | it *is* the fallback |
-| errors last | they only catch what is registered above them |
+| `req.body` is `undefined` | `express.json()` is below the route |
+| everything is a 404 | the 404 function is above the routes |
+| errors as a web page | your error handler is too high up, or has three parameters |
+| a route is public | it's above the login check |
+| CORS error only when something fails | `cors()` is too far down |
+| "headers already sent" | a `return` is missing |
+| the visitor waits forever | somebody has forgotten `next()` |
 
-## 5. Debugging order problems
-
-**Symptom → likely position bug:**
-
-| Symptom | Look at |
-|---|---|
-| `req.body` undefined | parser mounted after the route |
-| every route 404s | a catch-all `app.use` above the routes |
-| custom error handler ignored | mounted before the failing route |
-| an endpoint has no auth | `router.use(auth)` below it |
-| CORS preflight 404s | catch-all 404 above `cors()` |
-| static file served instead of the API | `express.static` above the routes |
-| `:id` token undefined in logs | `morgan` above the request-id middleware |
-
-**Tracing technique** — add a step recorder temporarily:
+If you can't find it, make it visible. Put this between the suspects, with another letter each time:
 
 ```js
-app.use((req, res, next) => {
-  (req.trail ||= []).push('app-global');
-  next();
-});
-// …and in suspicious middleware: req.trail.push('after-router');
-// then expose it: res.json({ trail: req.trail })
+app.use((req, res, next) => { console.log('A', req.method, req.originalUrl); next(); });
 ```
 
-The verified trails in §1 came from exactly this. It's faster than reading the file
-when a stack has 15 mounts.
+Where the letters stop, that's where it is.
 
-## 6. Order in a router vs order in the app
+## Practice
 
-These compose:
-
-```
-app.use(A)                     A
-app.use('/api', B)             B
-app.use('/api', router)        router: C, then D, then route R
-app.use(E)                     E (only if nothing responded above)
-
-GET /api/x  →  A → B → C → D → R        (R responds; E never runs)
-GET /api/y  →  A → B → C → D → E        (nothing matched → E)
-```
-
-Inside the router, the same rule applies recursively: `router.use(mw)` affects only
-the routes registered after it. A router is just a sub-stack.
-
-## 7. Async and order
-
-Ordering is about *registration*, not about when an `await` resolves. Two consequences:
-
-- A middleware that `await`s still holds its position in the chain — the next one
-  starts when it calls `next()`.
-- Parallelism is a separate decision. If you want two independent pieces of work
-  concurrent, do it inside one middleware (`Promise.all`), not by relying on ordering.
+What does `POST /api/tasks` with broken JSON get here?
 
 ```js
-app.use(async (req, res, next) => {
-  const [user, org] = await Promise.all([loadUser(req), loadOrg(req)]);   // concurrent
-  req.user = user; req.org = org;
-  next();                                                                 // then continue
-});
+app.use(errorHandler);
+app.use(express.json());
+app.post('/api/tasks', create);
 ```
 
-## 8. Pitfalls
+<details>
+<summary>Answer</summary>
 
-- **Mounting by "topic"** rather than by dependency ("all my middleware in
-  alphabetical order") — ordering is a dependency graph, not a filing system.
-- **Two catch-alls.** A 404 and an error handler both placed "somewhere in the
-  middle" — anything below them is unreachable.
-- **Copy-pasting middleware blocks between projects** without checking what they
-  assume about `req` (`req.user`, `req.body`, `req.id`).
-- **Assuming a route's middleware runs before app-level middleware** — app-level
-  always comes first, in registration order.
-- **Catch-all routes (`app.use(mw)` with no path) at the top** — they run for
-  preflights, HEAD requests, and static assets too.
-- **Relying on file order in `routes/*.js`** when the mounts are in `app.js` — mount
-  order is what decides.
+A 400, but as an HTML page from Express, not from your handler. `express.json()` finds the mistake and jumps to the next error handler **below** it. There isn't one. Yours is above.
 
-## 9. Cheat sheet
+</details>
+
+## Cheat sheet
 
 ```
-RUN ORDER = REGISTRATION ORDER
-a response stops the chain; next() continues it
-
-  1 helmet          headers everywhere
-  2 requestId       context for logs
-  3 morgan          access log
-  4 cors            preflights
-  5 parsers         req.body
-  6 auth            after parsing, before routes
-  7 routes / routers
-  8 static          after API routes
-  9 404 (3 args)
- 10 error handlers (4 args)
+number → log → headers → cors → health → limit → webhooks
+→ login → body → routes → 404 → errors
+cheap first
+the error handler only catches what's above it
+print letters in between, if you can't find it
 ```
 
-```js
-// trace it when in doubt
-app.use((req, res, next) => { (req.trail ||= []).push('here'); next(); });
-```
+---
+
+[← 07. Errors](./07-error-handling-middleware.md) · [11 index](./README.md) · **Next topic:** [12. Designing an API](../12-restful-api-design/) →

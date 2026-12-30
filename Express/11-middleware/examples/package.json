@@ -1,0 +1,7 @@
+{
+  "name": "middleware-examples",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node stack.mjs" },
+  "dependencies": { "express": "^5.3.0", "helmet": "^9.0.0" }
+}
