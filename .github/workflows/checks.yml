@@ -83,6 +83,32 @@ jobs:
       - run: docker compose up -d --wait && npm ci --no-audit --no-fund && npm run demo && npm run traps
         working-directory: Database/15-mongodb-mongoose/examples
 
+  production-api: # the project behind the big Express guide
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: The guide must show the same code as the project
+        run: python3 scripts/check_guide.py
+      - run: docker compose up -d --wait && npm ci --no-audit --no-fund && npm run generate && npm run check
+        working-directory: Projects/production-api
+      - name: Are the migrations up to date with the schema?
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+        working-directory: Projects/production-api
+        env:
+          DATABASE_URL: postgresql://postgres:learn@127.0.0.1:5445/production_api_test
+      - name: What runs in production must have no known holes
+        run: npm audit --omit=dev --omit=optional --audit-level=high
+        working-directory: Projects/production-api
+      - name: Start all of it, the way it runs in production
+        run: |
+          docker compose --profile all up --build --wait
+          curl -sf localhost:4000/health/ready
+        working-directory: Projects/production-api
+
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -1,0 +1,55 @@
+# docker compose up -d --wait               only the database and Redis, for working on the code
+# docker compose --profile all up --build   everything, the way it runs in production
+name: production-api
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: learn, POSTGRES_DB: production_api }
+    ports: ["127.0.0.1:5445:5432"] # with 127.0.0.1, only this computer gets in
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"], interval: 2s, retries: 30 }
+
+  redis:
+    image: redis:8-alpine
+    command: redis-server --maxmemory-policy noeviction # a queue must not lose anything when memory gets short
+    ports: ["127.0.0.1:6395:6379"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, retries: 30 }
+
+  migrate:
+    profiles: [all]
+    build: { context: ., target: migrate }
+    environment: &settings
+      DATABASE_URL: postgresql://postgres:learn@db:5432/production_api
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: only-for-this-computer-only-for-this-computer
+    depends_on: { db: { condition: service_healthy } }
+
+  api:
+    profiles: [all]
+    build: .
+    init: true
+    environment: *settings
+    ports: ["127.0.0.1:4000:4000"]
+    stop_grace_period: 30s # Docker's 10 seconds are less than what server.ts allows itself
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      start_period: 20s
+
+  worker:
+    profiles: [all]
+    build: .
+    init: true
+    command: ["node", "--enable-source-maps", "dist/worker.js"]
+    environment: *settings
+    stop_grace_period: 30s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+volumes:
+  db:

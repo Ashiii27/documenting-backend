@@ -186,8 +186,8 @@ come after, and where this course answers them.
 
 If you want to see all of it in a single codebase, read the
 [production-grade Express guide](./production-grade-expressjs-backend-guide.md)
-once you finish Stage 4. It builds one TypeScript API from `npm init` to
-deployment.
+once you finish Stage 4. It explains one complete TypeScript API file by file, and
+[the project](./Projects/production-api/) is there for you to start, change and break.
 
 If you would rather build it yourself, the
 [ticket shop](./Projects/33-projects/tickets/) describes an API and comes with a test

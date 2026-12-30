@@ -1,0 +1,11 @@
+# What isn't in here can't get into an image by accident
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!prisma.config.ts
+!prisma
+!src
+src/generated
+**/*.test.ts

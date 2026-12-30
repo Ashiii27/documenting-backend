@@ -91,26 +91,25 @@ note says that too.
     `express.static`, third-party (`cors`, `morgan`, `helmet`), error handling,
     and execution order.
   - [RESTful API Design](./Express/12-restful-api-design/) — what REST is,
-    resource naming, CRUD mapped to HTTP methods, status codes, versioning
-    (`/api/v1`), and a complete CRUD API built end to end.
+    resource naming, CRUD mapped to HTTP methods, status codes, versioning, two people
+    editing the same thing, and a complete API with tests.
   - [Calling and Debugging Your API](./Express/13-calling-and-debugging-your-api/) —
     curl, what each network failure means (in Node, Python and Go), API clients, and a
     method for finding bugs.
   - [Connecting Database to Express](./Express/16-database-to-express/) — the MVC
-    pattern, separating routes → controllers → models, the service layer
-    (transactions, mapping database errors to HTTP), and request validation
-    with Zod or Joi.
+    pattern, who may know whom, the service layer with transactions, checking data, and a
+    library API tested against a real PostgreSQL.
 - **[Database](./Database/)** — the persistence layer: what a database buys you,
   SQL vs NoSQL, and the two client paths.
   - [Data Persistence Concepts](./Database/14-data-persistence-concepts/) — why
     files stop being enough, SQL vs NoSQL, choosing a database, and what an
     ORM/ODM actually does.
-  - [MongoDB + Mongoose](./Database/15-mongodb-mongoose/) — documents and
-    collections, connecting, schemas & models, CRUD, validation, methods &
-    statics, and `populate`.
   - [PostgreSQL + Prisma](./Database/15b-postgresql-prisma/) — SQL basics,
-    tables/relationships/joins, setup, Prisma schema & migrations, and CRUD with
-    Prisma Client.
+    joins and the queries that quietly give the wrong number, setup, migrations, and
+    reading and writing with Prisma 7.
+  - [MongoDB + Mongoose](./Database/15-mongodb-mongoose/) — what belongs in one
+    document, connecting, schemas, reading and writing, validation, hooks, and
+    `populate`.
   - [Databases in Depth](./Database/22-databases-in-depth/) — query plans and indexes,
     isolation levels, locks and deadlocks, connection pools, safe migrations, and column
     types that cause trouble later.
@@ -175,8 +174,9 @@ note says that too.
     `npm ci` vs `npm install`.
   - [`npx`](./npm/08-npx.md) — running binaries without installing them.
 - **[Production-grade Express guide](./production-grade-expressjs-backend-guide.md)** —
-  one long read that builds a single TypeScript API from `npm init` to deployment.
-  Best after Stage 4 of the roadmap.
+  one complete TypeScript project, explained file by file, from the settings to the
+  running containers. The project itself is in [`Projects/production-api`](./Projects/production-api/),
+  and its tests run on every push. Best after Stage 4 of the roadmap.
 
 ## Contributing
 

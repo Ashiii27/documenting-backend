@@ -1,0 +1,70 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["strictUndefinedChecks"] // { id: undefined } is an error, and not "everybody"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  user
+  admin
+}
+
+model User {
+  id           String    @id @default(uuid(7)) @db.Uuid // version 7 is sorted by time
+  email        String    @unique
+  name         String
+  bio          String?
+  passwordHash String    @map("password_hash")
+  role         Role      @default(user)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz
+  sessions     Session[]
+  posts        Post[]
+
+  @@map("users")
+}
+
+/// One login on one device.
+model Session {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId       String    @map("user_id") @db.Uuid
+  tokenHash    String    @map("token_hash") // only the fingerprint of the refresh token
+  previousHash String?   @map("previous_hash")
+  rotatedAt    DateTime  @default(now()) @map("rotated_at") @db.Timestamptz
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz
+  userAgent    String?   @map("user_agent")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Post {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  title          String
+  body           String
+  author         User     @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  authorId       String   @map("author_id") @db.Uuid
+  idempotencyKey String?  @map("idempotency_key")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([authorId, idempotencyKey]) // sent twice, created once. Also an index for author_id
+  @@map("posts")
+}
+
+/// "Tell somebody about this." Written in the same transaction as the thing itself.
+model OutboxEvent {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  type      String
+  payload   Json
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  sentAt    DateTime? @map("sent_at") @db.Timestamptz
+
+  @@index([sentAt, id])
+  @@map("outbox_events")
+}
