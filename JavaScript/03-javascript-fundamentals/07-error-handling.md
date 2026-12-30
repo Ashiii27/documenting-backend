@@ -1,379 +1,208 @@
 # Error Handling: `try` / `catch`
 
-Errors in JavaScript are **values you can throw**, and the language does not
-force you to declare them. That freedom is exactly why error handling is where
-production code quality shows.
+> The support team writes: "It says 'something went wrong'." You look into the log. It says: "something went wrong".
 
-## 1. The mechanics
+> **Verification:** [`errors`](./examples/) was run in Node.js, Python and Go, with the same answers.
+
+**New to this?** Read sections 1 to 4.
+
+## 1. What happens with an error?
+
+```js
+throw new Error('the cup is broken');
+```
+
+From this line on, nothing continues normally. JavaScript leaves the function, and the function that called it, and so on, until somebody catches it. If nobody does, the **whole program ends**.
 
 ```js
 try {
-  risky();
-} catch (err) {
-  console.error('failed:', err.message);
+  pour(cup);
+} catch (error) {
+  console.error(error);        // you deal with it here
 } finally {
-  cleanup();            // runs whether or not it threw
+  cup.clean();                 // always, with or without an error
 }
 ```
 
-- The `try` block runs until something throws.
-- The nearest enclosing `catch` receives the thrown value.
-- `finally` runs on **every** exit path: success, throw, `return`, `break`,
-  `continue`.
+Always throw an `Error`, and never just a text (`throw 'broken'`). Only an `Error` knows **where** it happened. That's the list of lines below the message, the *stack trace*. Read it from top to bottom, and look for the first line that's from your own code.
 
-### `finally` beats `return`
+## 2. Two kinds of trouble
 
-```js
-function f() {
-  try { return 'from try'; }
-  finally { return 'from finally'; }      // wins — returns 'from finally'
-}
-```
+This is the most important idea in this note:
 
-A `return` in `finally` discards the original return value *and* swallows any
-in-flight exception. It's legal, occasionally useful for cleanup, and almost
-always a bug. Same for `throw` in `finally` — it replaces the real error and
-destroys the stack trace you needed.
+| | Part of normal life | A mistake in the program |
+|---|---|---|
+| Examples | the order doesn't exist, the card was refused, the name is missing | `undefined.name`, a wrong query, the database is gone |
+| Whose job? | the visitor can do something about it | only you can |
+| Answer | 400, 404, 409, 422 with a **clear message** | 500 with "something went wrong" |
+| Log | not as an error | with everything you know |
 
-### Optional catch binding
+Mixing them up hurts in both directions. If you tell the visitor `connect ECONNREFUSED 10.0.0.5:5432`, you're showing strangers what your network looks like. And if you tell them "something went wrong" because the email address is missing, they'll never find out.
+
+## 3. Your own errors
 
 ```js
-try { JSON.parse(input); } catch { return null; }   // ES2019 — no (err) needed
-```
-
-Use it only when you genuinely don't care why it failed.
-
-## 2. `throw`
-
-```js
-throw new Error('something broke');       // ✅ the normal case
-throw new TypeError('expected a string');
-throw new RangeError('index out of bounds');
-```
-
-You *can* throw any value — `throw 'nope'`, `throw 42`, `throw { code: 500 }` —
-and it's always a mistake, because:
-
-- a caught non-Error has no `.stack`, so you lose the stack trace;
-- it has no `.message`, breaking every generic handler;
-- `instanceof Error` checks silently fail.
-
-**Rule: always throw an `Error` (or a subclass).** If you receive a non-Error in a
-`catch`, normalise it:
-
-```js
-try {
-  await handler();
-} catch (e) {
-  const err = e instanceof Error ? e : new Error(String(e));
-  throw err;
-}
-```
-
-### Built-in error types
-
-| Type | Cause |
-|---|---|
-| `Error` | generic base class |
-| `TypeError` | wrong type: `undefined.foo`, calling a non-function |
-| `ReferenceError` | undefined variable (TDZ access) |
-| `RangeError` | value out of range: `new Array(-1)`, stack overflow |
-| `SyntaxError` | invalid code: `JSON.parse('{')`, bad `eval` |
-| `URIError` | malformed URI: `decodeURIComponent('%')` |
-| `AggregateError` | several errors at once (`Promise.any`, ES2021) |
-
-These indicate **programmer mistakes**, not user errors. You generally don't
-`catch` them for control flow — you fix the code. Catch `SyntaxError` around
-`JSON.parse` specifically, because there it *is* input, not a bug.
-
-## 3. Custom errors
-
-```js
-class AppError extends Error {
-  constructor(message, { cause, statusCode = 500, code } = {}) {
-    super(message, { cause });        // ES2022 — keeps the original error
-    this.name = 'AppError';           // without this, name is "Error"
-    this.statusCode = statusCode;
-    this.code = code;
-    Error.captureStackTrace?.(this, AppError);   // V8: trim this frame
-  }
+class NotFoundError extends Error {
+  name = 'NotFoundError';
+  status = 404;
 }
 
-class NotFoundError extends AppError {
-  constructor(what, id) {
-    super(`${what} ${id} not found`, { statusCode: 404, code: 'NOT_FOUND' });
-    this.name = 'NotFoundError';
-  }
-}
-
-throw new NotFoundError('User', 42);
+throw new NotFoundError(`order ${id} does not exist`);
 ```
 
-Why the `this.name` line matters: `err.toString()` gives `"Error: message"`
-unless you set `name`, so logs lie about which class you threw.
+Now the code that catches it can tell them apart. Two or three of these classes are enough for most projects.
 
-`cause` preserves the chain:
+## 4. Where do I catch it?
 
-```js
-try {
-  await db.query(sql);
-} catch (e) {
-  throw new AppError('could not load user', { cause: e });
-}
-// log: err.message + ' <- ' + err.cause?.message
+**Not everywhere.** Catch an error only where you can do something about it. Otherwise, let it go up. In a backend, there's one place for it, near the top:
+
+```mermaid
+flowchart LR
+  h["handler<br/>catches, answers"] --> s["findOrder<br/>adds what it knows"] --> d["database<br/>throws"]
+  d -.->|"error"| s -.->|"error + cause"| h
 ```
 
-Without `cause`, wrapping errors destroys the original — the single biggest cause
-of undebuggable production errors.
-
-## 4. What to do in a `catch`
-
-The cardinal rule: **never silently swallow.**
-
 ```js
-// ❌ the worst line in JavaScript
-try { doThing(); } catch (e) {}
-
-// ❌ nearly as bad — logs nothing, context lost
-try { doThing(); } catch (e) { console.log('error'); }
-
-// ✅ log with context, then rethrow or degrade deliberately
-try { doThing(); } catch (e) {
-  logger.error({ err: e, orderId }, 'charge failed');
-  throw e;                       // or return a fallback, if that's genuinely safe
-}
-```
-
-Three legitimate responses in a `catch`:
-
-1. **Recover** — return a fallback (`queue.push()` failed → write to a file).
-2. **Rethrow** (usually wrapped, with `cause`) — let a layer that *can* decide
-   handle it.
-3. **Degrade with a clear log** — non-critical enrichment fails, the core
-   response still goes out.
-
-Anything else is hiding a bug.
-
-```js
-// Bad: catch everything and turn it into 500, losing the distinction
-catch (e) { res.status(500).json({ error: 'failed' }); }
-
-// Better: classify
-catch (e) {
-  if (e instanceof NotFoundError) return res.status(404).json({ error: e.message });
-  if (e instanceof ValidationError) return res.status(422).json(e.details);
-  throw e;               // let the global handler deal with the unexpected
-}
-```
-
-Also: **`catch` is narrowly scoped.** Wrap the specific operation that can fail,
-not the entire request handler. A 200-line function inside one `try` tells you
-nothing about what broke.
-
-## 5. Async errors — where `try/catch` isn't enough
-
-This is the part that breaks real applications.
-
-```js
-// ❌ doesn't catch anything
-try {
-  fetchData();        // returns a rejected promise
-} catch (e) { }
-
-// ✅ await inside try
-try {
-  await fetchData();
-} catch (e) { }
-
-// ✅ or handle the promise itself
-fetchData().catch(handleError);
-```
-
-### The four async failure modes
-
-```js
-// 1. Unhandled rejection — crashes Node by default (or logs in browsers)
-somePromiseThatRejects();
-// → UnhandledPromiseRejection, and in Node ≥15 the process exits
-
-// 2. Fire-and-forget async in forEach — nobody awaits, errors vanish
-items.forEach(async (i) => { await save(i); });
-
-// 3. Missing await — the try/catch catches nothing, and the function
-//    returns before the work finishes
-async function bad() {
-  try { return fetchData(); }        // returns a pending promise
-  catch (e) {}                        // never runs
-}
-
-// 4. Async middleware without next() — hangs the request forever
-```
-
-### Correct patterns
-
-```js
-// Sequential, fail-fast
-for (const item of items) {
-  try { await save(item); }
-  catch (e) { logger.warn({ err: e, item }, 'skipping item'); }
-}
-
-// Concurrent, all-or-nothing
-const results = await Promise.all(items.map(save));
-
-// Concurrent, tolerate failures (ES2021)
-const settled = await Promise.allSettled(items.map(save));
-for (const r of settled) {
-  if (r.status === 'rejected') logger.warn({ err: r.reason }, 'save failed');
-}
-
-// First success wins, all failed → AggregateError
-const fastest = await Promise.any([a(), b()]);
-
-// Node-level safety net (log, then exit — state is suspect)
-process.on('unhandledRejection', (reason) => {
-  logger.fatal({ err: reason }, 'unhandled rejection');
-  process.exitCode = 1;
-});
-process.on('uncaughtException', (err) => {
-  logger.fatal({ err }, 'uncaught exception');
-  process.exit(1);        // do NOT keep running — the process is in an unknown state
-});
-```
-
-Note on `uncaughtException`: the accepted practice is to log and **exit**, letting
-your process supervisor restart the process. Continuing after an uncaught
-exception means running with corrupted state.
-
-### `AggregateError`
-
-```js
-try {
-  await Promise.any([fail1(), fail2()]);
-} catch (e) {
-  console.error(e.name);        // 'AggregateError'
-  console.error(e.errors);      // [Error1, Error2]
-}
-```
-
-## 6. Retries, timeouts, and cancellation
-
-Errors from the network are the normal case on a backend, not the exception.
-
-```js
-async function withRetry(fn, { attempts = 3, baseMs = 100 } = {}) {
-  let lastErr;
-  for (let i = 0; i < attempts; i++) {
-    try {
-      return await fn();
-    } catch (e) {
-      lastErr = e;
-      if (!isRetryable(e) || i === attempts - 1) break;
-      const delay = baseMs * 2 ** i * (0.5 + Math.random());   // jitter
-      await new Promise(r => setTimeout(r, delay));
-    }
-  }
-  throw lastErr;
-}
-```
-
-Rules: retry only **transient** failures (network errors, `429`, `503`,
-`ETIMEDOUT`) and only **idempotent** operations; add jitter; cap attempts; respect
-`Retry-After`.
-
-Timeouts need explicit work, because a promise has no built-in deadline:
-
-```js
-const withTimeout = (promise, ms) =>
-  Promise.race([
-    promise,
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error(`timeout after ${ms}ms`)), ms)),
-  ]);
-
-// Modern and better: AbortSignal.timeout (Node 17.3+)
-await fetch(url, { signal: AbortSignal.timeout(5000) });
-```
-
-Without timeouts, one slow dependency consumes your connection pool and takes the
-whole service down.
-
-## 7. Errors across boundaries
-
-### HTTP handlers
-
-One central error handler, not a `try/catch` in every route:
-
-```js
-// Express 5 / async handlers
-app.get('/users/:id', async (req, res, next) => {
+async function findOrder(id) {
+  let order;
   try {
-    const user = await getUser(req.params.id);
-    if (!user) throw new NotFoundError('User', req.params.id);
-    res.json(user);
-  } catch (e) { next(e); }
-});
-
-// Single place that maps error types → status codes
-app.use((err, req, res, next) => {
-  const status = err.statusCode ?? 500;
-  if (status >= 500) logger.error({ err, reqId: req.id }, 'request failed');
-  res.status(status).json({
-    error: status >= 500 ? 'internal error' : err.message,   // don't leak internals
-  });
-});
-```
-
-Two rules: never leak stack traces or SQL to clients (return a request ID and log
-the detail), and never return `200` with an error body — see
-[status codes](../../Foundations/01-how-the-internet-works/06-status-codes.md).
-
-### Validation vs exceptions
-
-Bad input is not exceptional — it's expected traffic. Return a result, don't throw:
-
-```js
-// Prefer this for expected, high-volume outcomes
-const parsed = schema.safeParse(body);
-if (!parsed.success) return res.status(422).json({ errors: parsed.error.issues });
-```
-
-Throwing is for the unexpected. If 20% of your requests produce an exception,
-exceptions are the wrong control flow and you're paying for stack capture on
-every one of them.
-
-## 8. Error hygiene checklist
-
-- [ ] Throw `Error` subclasses, never strings or plain objects
-- [ ] Set `this.name` in custom error classes
-- [ ] Use `cause` when wrapping
-- [ ] No empty `catch` blocks — log, rethrow, or recover deliberately
-- [ ] `catch` scoped to the operation, not the whole function
-- [ ] Every `await` is inside a `try` or has a `.catch`
-- [ ] No `async` callbacks passed to `forEach`
-- [ ] `unhandledRejection` / `uncaughtException` handlers log and exit
-- [ ] Timeouts on all outbound calls; retries only for idempotent operations
-- [ ] Validation errors → structured `4xx`, not thrown `500`s
-- [ ] Client responses never contain stack traces or internal messages
-- [ ] Log entries include the error object plus context (request id, user id)
-
-## 9. Cheat sheet
-
-```js
-try { } catch (e) { } finally { }        // finally always runs
-try { } catch { }                        // optional binding
-throw new Error('msg', { cause: e })     // ES2022
-e.message / e.name / e.stack / e.cause
-
-class MyError extends Error {
-  constructor(m, o) { super(m, o); this.name = 'MyError'; }
+    order = await database.find(id);
+  } catch (error) {
+    throw new Error(`could not load order ${id}`, { cause: error });   // keep the reason!
+  }
+  if (!order) throw new NotFoundError(`order ${id} does not exist`);
+  return order;
 }
-
-await Promise.all([...])                 // fail fast
-await Promise.allSettled([...])          // no throws, inspect .status
-await Promise.race([...])                // first to settle
-await Promise.any([...])                 // first to fulfil
-
-AbortSignal.timeout(5000)                // timeouts
-process.on('unhandledRejection', fn)
 ```
+
+And at the top:
+
+```js
+} catch (error) {
+  if (error.status) return { status: error.status, body: { error: error.message } };
+  console.log(error);                                                   // for us
+  return { status: 500, body: { error: 'something went wrong' } };      // for the visitor
+}
+```
+
+```console
+$ node errors.mjs
+order 1: {"status":200,"body":{"id":1,"customer":"Ada"}}
+order 2: {"status":404,"body":{"error":"order 2 does not exist"}}
+  log:     could not load order 13 <- connect ECONNREFUSED 10.0.0.5:5432
+order 13: {"status":500,"body":{"error":"something went wrong"}}
+```
+
+The `cause` is worth gold. Without it, the log says "could not load order 13", and you still don't know why.
+
+In real projects, give each request a **number**, write it into the log, and send it to the visitor. "Something went wrong (number 7f3a)" lets the support team find the line in seconds. [Topic 29](../../Operations/29-observability/) shows how.
+
+## 5. ⚠️ The four ways to lose an error
+
+**Swallowed:**
+
+```js
+try { await save(order); } catch {}          // ❌ nobody will ever know
+```
+
+If you really don't care, write down why.
+
+**Turned into text:**
+
+```js
+console.log('error: ' + error);              // ❌ only the message, without the place
+console.log(JSON.stringify(error));          // ❌ {}
+console.log('could not save', error);        // ✅ with stack and cause
+```
+
+The second one is mean. `JSON.stringify(new Error('boom'))` really gives `{}`. Whoever writes logs as JSON must take out `message`, `stack` and `cause` themselves, or use a logging library like `pino`, which does it.
+
+**Overwritten:**
+
+```js
+try { throw new Error('lost'); } finally { return 'done'; }    // 'done'. No error!
+```
+
+Never `return` in a `finally`.
+
+**Not waited for:**
+
+```js
+try { save(order); } catch (error) { … }     // ❌ without await, catch never sees it
+```
+
+And since nobody catches it, [the server ends](../06-async-javascript/02-promises.md).
+
+## 6. Is it worth trying again? (For later)
+
+| Error | Again? |
+|---|---|
+| connection lost, timeout, 503, 429 | yes, after a short wait |
+| 400, 404, 422, wrong password | no. The answer will be the same |
+| timeout **while paying** | careful! Maybe it did work |
+
+How to do this without charging someone twice: [topic 25](../../Production/25-reliability/).
+
+## 7. When nobody has caught it (For later)
+
+```js
+process.on('uncaughtException', (error) => {
+  console.error(error);
+  process.exit(1);                  // write it down, and end. Don't go on!
+});
+```
+
+It's tempting to go on. But you don't know what's broken. Maybe a database connection hangs in the middle of a transaction. End the program and let [something restart it](../../Operations/28-docker-cicd-deployment/).
+
+## In your language
+
+| | Throw | Add the reason | Ask for the kind |
+|---|---|---|---|
+| Node.js | `throw new Error(…)` | `{ cause: error }` | `error instanceof NotFoundError` |
+| Python | `raise ValueError(…)` | `raise … from error` | `except NotFoundError` |
+| Go | `return nil, err` | `fmt.Errorf("…: %w", err)` | `errors.As`, `errors.Is` |
+| Java | `throw new …` | `new RuntimeException("…", e)` | `catch (NotFoundException e)` |
+| C# | `throw new …` | `new Exception("…", e)` | `catch (NotFoundException e)` |
+
+Go does it differently: an error is a normal return value, and you have to look at it after each call. That's more typing. But you can see everywhere what can go wrong. In C#, write `throw;` to pass an error on, and not `throw e;`, or you'll lose the place where it began.
+
+## Cheat sheet
+
+```
+throw new Error(…)            never a plain text
+visitor's problem             4xx with a clear message
+our problem                   500 "something went wrong", details in the log
+new Error('…', { cause })     keep the reason
+catch only where you can do something. One place at the top
+JSON.stringify(error)         is {}
+no return in finally, no empty catch, no missing await
+```
+
+## Practice
+
+```js
+async function charge(card, cents) {
+  try {
+    return await bank.charge(card, cents);
+  } catch (error) {
+    console.log('payment failed');
+    return null;
+  }
+}
+```
+
+What's wrong here? Find at least three things.
+
+<details>
+<summary>Answer</summary>
+
+1. The log has no reason, no order and no amount. `error` isn't even used.
+2. All errors look the same: "card refused" (the customer should know) and "bank not reachable" (you should know).
+3. `null` is easy to forget. The next line is `result.id`, and then it breaks **there**, with a message that has nothing to do with payments.
+4. After a timeout, maybe the money **was** charged. `null` says "didn't work". That could be a lie.
+
+</details>
+
+---
+
+[← 06. ES6+ features](./06-es6-features.md) · [03 index](./README.md) · **Next:** [08. JSON](./08-json.md) →

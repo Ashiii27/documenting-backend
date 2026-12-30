@@ -1,405 +1,228 @@
 # Functions: Regular, Arrow, Callbacks
 
-Functions are values in JavaScript. You can pass them, return them, store them in
-objects — which is why "callback" isn't a special language feature, just a
-function used as an argument.
+> `TypeError: Cannot read properties of undefined (reading 'name')`. You've only passed a function on to somebody else. Since then it doesn't know who it belongs to.
 
-## 1. Three ways to write the same function
+> **Verification:** all results were printed by Node.js 26.15.
+
+**New to this?** Read sections 1 to 4.
+
+## 1. Two ways to write one
 
 ```js
-// 1. Declaration — hoisted, has its own name
 function add(a, b) {
   return a + b;
 }
 
-// 2. Function expression — a value assigned to a variable
-const add2 = function (a, b) {
-  return a + b;
+const add = (a, b) => a + b;      // an arrow function
+```
+
+For most things, it doesn't matter which one you take. A good habit: `function` for the large ones with a name, arrows for the small ones that you pass on.
+
+One trap with arrows. If you want to give back an object, it needs round brackets:
+
+```js
+const wrong = () => { name: 'Ada' };       // undefined. The braces are a block
+const right = () => ({ name: 'Ada' });
+```
+
+## 2. What goes in
+
+```js
+function search(text, limit = 20) { … }
+
+search('tea');            // limit is 20
+search('tea', undefined); // 20
+search('tea', null);      // null! The default is only for undefined
+```
+
+From JSON and databases you often get `null`. So a default doesn't help you there. Use `limit ?? 20` inside.
+
+With more than two values, take an object. Then nobody has to count:
+
+```js
+createUser('Ada', true, false, null, 3);                    // ?
+createUser({ name: 'Ada', admin: true, newsletter: false }); // ✅
+```
+
+## 3. Functions are values
+
+You can put them into a variable, a list, or hand them to another function. A function that you hand over is called a **callback**: "call this when it's time".
+
+```js
+app.get('/teas', (req, res) => { … });        // when somebody asks for /teas
+teas.filter((tea) => tea.inStock);            // for each tea
+setTimeout(() => { … }, 1000);                // in a second
+```
+
+The most common mistake with it is one pair of brackets too many:
+
+```js
+setTimeout(sendMail(), 1000);     // ❌ sends it NOW, and passes on the result
+setTimeout(sendMail, 1000);       // ✅
+```
+
+And be careful when you pass on a function that you haven't written yourself:
+
+```js
+['1', '2', '3'].map(parseInt)         // [1, NaN, NaN]
+['1', '2', '3'].map((x) => parseInt(x, 10))   // [1, 2, 3]
+```
+
+`map` gives your function **three** things: the value, its position, and the whole list. `parseInt` takes the position for something else.
+
+## 4. A function remembers where it comes from
+
+```js
+function limiter(max) {
+  let count = 0;
+  return () => ++count <= max;
+}
+
+const allowed = limiter(2);
+allowed();   // true
+allowed();   // true
+allowed();   // false
+```
+
+`limiter` has finished long ago, but `count` is still there. The inner function has **taken it along**. This is called a **closure**.
+
+```mermaid
+flowchart LR
+  a["allowed()"] --> b["count = 2<br/>max = 2"]
+  c["another limiter()"] --> d["count = 0<br/>max = 5"]
+  class b,d good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+```
+
+Each call of `limiter` packs its own backpack. In a backend, you use this all the time: middleware with settings (`express.json({ limit: '100kb' })`) works exactly like this.
+
+**The other side of it:** as long as somebody still has the function, everything in the backpack stays in memory. A list of functions that only grows is a typical [memory leak](../../Foundations/04-nodejs-core/04-event-driven-architecture.md).
+
+The famous puzzle with loops belongs here as well:
+
+```js
+for (var i = 0; i < 3; i++) setTimeout(() => console.log(i));   // 3 3 3
+for (let i = 0; i < 3; i++) setTimeout(() => console.log(i));   // 0 1 2
+```
+
+With `var` there's one `i` for all. With `let`, each round has its own.
+
+## 5. ⚠️ `this`
+
+`this` means "the object that I'm being called on". It's decided **when you call it**, by what stands before the dot:
+
+```js
+class Shop {
+  name = 'Tea House';
+  hello() { return `Welcome to ${this.name}`; }
+}
+const shop = new Shop();
+
+shop.hello();                  // Welcome to Tea House
+const hello = shop.hello;
+hello();                       // TypeError: … undefined (reading 'name')
+```
+
+In the last line, there's nothing before the dot. So there's no `this`. In a backend, it looks like this:
+
+```js
+app.get('/', controller.list);                         // ❌ this is gone
+app.get('/', (req, res) => controller.list(req, res)); // ✅
+```
+
+```mermaid
+flowchart TB
+  q{{"How is it called?"}}
+  q -->|"shop.hello()"| a["this = shop"]
+  q -->|"hello()"| b["this = undefined"]
+  q -->|"new Shop()"| c["this = the new object"]
+  q -->|"it's an arrow"| d["the this from outside,<br/>where it was written"]
+  class b bad
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
+Arrow functions have no `this` of their own. They take the one from outside. So they're perfect **inside** a method, and wrong **as** a method of an object.
+
+You can avoid the whole topic: write plain functions and [modules](./06-es6-features.md) instead of classes. Many good backends have hardly any `this`.
+
+| Language | The same thing |
+|---|---|
+| Python | `self` is a normal parameter, and `shop.hello` remembers the shop |
+| Go | `shop.Hello` remembers the shop, too |
+| Java, C# | `shop::hello`, `shop.Hello`. No problem either |
+
+So only JavaScript forgets it. If you come from another language, this is the point where you'll stumble.
+
+## 6. Functions that are easy to test (For later)
+
+```js
+// ❌ needs a database and today's date
+async function isOverdue(id) {
+  const order = await db.find(id);
+  return order.due < new Date();
+}
+
+// ✅ only calculates
+function isOverdue(order, now) {
+  return order.due < now;
+}
+```
+
+The second one is called **pure**: the same input always gives the same result, and it doesn't change anything outside. You can test it in one line. A good backend has a thin shell that talks to the world, and a core that only calculates. [Topic 21](../../Testing/21-testing/) builds on this.
+
+## 7. When a function calls itself (For later)
+
+```js
+const countReplies = (comment) => 1 + comment.replies.reduce((n, reply) => n + countReplies(reply), 0);
+```
+
+This is called **recursion**, and it's practical for things inside of things: comments, folders, categories. But each call needs a bit of space. After roughly ten thousand levels: `RangeError: Maximum call stack size exceeded`. If strangers can decide how deep it goes, set a limit.
+
+## Things people get wrong
+
+| Mistake | Better |
+|---|---|
+| `onClick(save())` | without the brackets |
+| Forgetting `return` in an arrow with `{ }` | the result is `undefined` |
+| `async` function in `forEach` | [nobody waits for it](../06-async-javascript/03-async-await.md) |
+| A function called `process` with 200 lines | several small ones, with names that say what they do |
+
+## Cheat sheet
+
+```
+(x) => ({ a: x })             object in round brackets
+default values                only for undefined, not for null
+pass on f, not f()
+closure                       a function takes its surroundings along
+obj.method                    without a call: this is lost
+(…args) => obj.method(…args)  keeps it
+pure functions                easy to test
+```
+
+## Practice
+
+What does this print, and how do you repair it?
+
+```js
+const cart = {
+  items: ['tea', 'cup'],
+  owner: 'Ada',
+  list() {
+    return this.items.map(function (item) { return `${this.owner}: ${item}`; });
+  },
 };
-
-// 3. Arrow function — expression only, lexical `this`
-const add3 = (a, b) => a + b;
+cart.list();
 ```
 
-All three are callable. They differ in hoisting, `this`, `arguments`, and whether
-they can be constructors — see the table at the end of §3.
+<details>
+<summary>Answer</summary>
 
-### Hoisting: only declarations float
+In a module: `TypeError: Cannot read properties of undefined (reading 'owner')`. `list` has the right `this`, but the inner `function` gets its own, and `map` calls it without anything before the dot.
 
-```js
-greet();                       // works — declaration is hoisted entirely
+With an arrow it works, because an arrow takes the `this` of `list`: `this.items.map((item) => …)`.
 
-function greet() { console.log('hi'); }
+</details>
 
-hello();                       // ReferenceError: Cannot access 'hello' before initialization
-const hello = () => console.log('hi');
-```
+---
 
-Function declarations are fully available before their line. Function
-expressions (including every arrow) follow `let`/`const` rules: temporal dead
-zone until the assignment executes.
-
-### Returning
-
-```js
-function noReturn() {}          // returns undefined
-function explicit() { return; } // undefined
-const obj = () => ({ a: 1 });   // wrap object literals in parens!
-const bad  = () => { a: 1 };    // returns undefined — {} is a block, not an object
-```
-
-That parenthesis gotcha is a genuine daily bug: `=> {` is parsed as a function
-**body**, not an object literal.
-
-## 2. Parameters
-
-```js
-function greet(name) { /* name is undefined if not passed */ }
-
-// Default parameters — evaluated at call time, left to right
-function connect(host, port = 5432, timeout = port * 2) {
-  return `${host}:${port} (${timeout})`;
-}
-connect('db');                       // 'db:5432 (10864)'
-
-// Defaults only apply to `undefined`, NOT to null or 0 or ''
-function f(x = 'default') { return x; }
-f();            // 'default'
-f(undefined);   // 'default'
-f(null);        // null      ← surprise!
-f(0);           // 0
-f('');          // ''
-
-// Rest parameters — must be last, gives a real array
-function sum(...nums) {
-  return nums.reduce((a, b) => a + b, 0);
-}
-sum(1, 2, 3);                        // 6
-sum();                               // 0
-```
-
-Two sharp edges with defaults:
-
-```js
-// 1. A later default can't reference an earlier-but-uninitialised later param
-function f(a = b, b = 2) {}   // ReferenceError when called with no args
-
-// 2. Defaults create a scope that shadows `var` in the body
-var v = 'outer';
-function g(x = v) { var v = 'inner'; return x; }
-g();                          // 'outer' — the default saw the outer v
-```
-
-### `arguments` vs rest
-
-```js
-function old() {
-  console.log(arguments.length);   // works
-  // arguments is array-LIKE: no .map/.filter, and not a real array
-  const args = [...arguments];     // convert if you need array methods
-}
-
-const modern = (...args) => args;  // real array, and works in arrows
-```
-
-`arguments` doesn't exist in arrow functions (they take the enclosing function's,
-if any). Use rest parameters — they're clearer and give you a real array.
-
-### Function arity
-
-```js
-function f(a, b, c = 1) {}
-f.length;              // 2 — params before the first default/rest
-```
-
-Rarely needed, but useful if you're writing a curry or a dependency-injection
-helper.
-
-## 3. Arrow functions — the real differences
-
-```js
-const double = n => n * 2;
-const obj = () => ({ ok: true });
-const multi = (a, b) => {
-  const s = a + b;
-  return s;
-};
-```
-
-An arrow is **not** just shorter syntax. It is a different kind of function:
-
-| | Regular function | Arrow function |
-|---|---|---|
-| Own `this` | ✅ (set at call time) | ❌ (lexical — from where it's *written*) |
-| Own `arguments` | ✅ | ❌ |
-| Usable with `new` | ✅ | ❌ `TypeError: not a constructor` |
-| `prototype` property | ✅ | ❌ |
-| Usable as a method (with `this`) | ✅ | ⚠️ works but `this` is wrong |
-| Can be a generator (`yield`) | ✅ | ❌ |
-| `super` / `new.target` | ✅ | ❌ (inherits) |
-| Hoisted | declarations ✅ | ❌ never |
-
-**Use arrows for callbacks and small transforms; use `function` (or a class
-method) whenever you need `this`, `arguments`, or `new`.**
-
-The `this` difference is the one that bites:
-
-```js
-const counter = {
-  count: 0,
-  // ✅ regular function: `this` is counter
-  increment() { this.count++; },
-
-  // ❌ arrow: `this` is NOT counter — it's the enclosing scope (undefined in a module)
-  decrement: () => { this.count--; },   // TypeError: Cannot read properties of undefined
-};
-```
-
-Same issue with callbacks that need the outer `this`:
-
-```js
-class Timer {
-  constructor() { this.seconds = 0; }
-
-  startBroken() {
-    setInterval(function () {
-      this.seconds++;          // ❌ `this` is undefined (strict/module) or globalThis
-    }, 1000);
-  }
-
-  startFixed() {
-    setInterval(() => {
-      this.seconds++;          // ✅ arrow captures the constructor's `this`
-    }, 1000);
-  }
-}
-```
-
-## 4. `this` in four rules
-
-Resolve `this` by checking these in order — first match wins:
-
-1. **`new` binding** — `new Foo()` → `this` is the new object.
-2. **Explicit binding** — `fn.call(obj)`, `fn.apply(obj, args)`, `fn.bind(obj)`.
-3. **Implicit (method) binding** — `obj.fn()` → `this` is `obj` (the object left
-   of the dot).
-4. **Default** — plain `fn()` → `undefined` in strict mode/modules,
-   `globalThis` in sloppy mode.
-
-Arrow functions skip all four: their `this` is whatever it was where they were
-written.
-
-```js
-const user = {
-  name: 'Ada',
-  greet() { return `hi ${this.name}`; },
-};
-
-user.greet();                     // 'hi Ada'          (rule 3)
-const g = user.greet;
-g();                              // throws or 'hi undefined' — `this` lost! (rule 4)
-g.call(user);                     // 'hi Ada'          (rule 2)
-const bound = user.greet.bind(user);
-bound();                          // 'hi Ada'          (rule 2, permanently)
-```
-
-"This lost on a method reference" is *the* classic JavaScript bug. Three fixes:
-
-```js
-setTimeout(() => user.greet(), 0);          // wrapper
-setTimeout(user.greet.bind(user), 0);       // bind
-// or make greet an arrow — but then it can't see its own object's `this`
-```
-
-### `call`, `apply`, `bind`
-
-```js
-function introduce(greeting, punct) {
-  return `${greeting}, ${this.name}${punct}`;
-}
-
-introduce.call({ name: 'Ada' }, 'Hello', '!');     // 'Hello, Ada!'   (args spread)
-introduce.apply({ name: 'Ada' }, ['Hello', '!']);  // same, args as array
-const bound = introduce.bind({ name: 'Ada' }, 'Hi');
-bound('?');                                        // 'Hi, Ada?'      (partial application)
-bound('.');                                        // 'Hi, Ada.'
-
-// bind cannot be overridden
-const b2 = bound.bind({ name: 'Grace' });
-b2('!');                                           // still 'Hi, Ada!' — first bind wins
-```
-
-`apply`'s array argument is mostly obsolete now that spread exists
-(`fn(...args)`), but you'll still see it in `Math.max.apply(null, arr)`-era code.
-
-## 5. Closures
-
-A closure is a function plus the lexical environment it was created in. Functions
-"remember" their variables, and keep them alive.
-
-```js
-function makeCounter() {
-  let count = 0;                 // private state
-  return {
-    increment: () => ++count,
-    decrement: () => --count,
-    value: () => count,
-  };
-}
-
-const c = makeCounter();
-c.increment();   // 1
-c.increment();   // 2
-c.value();       // 2
-count;           // ReferenceError — genuinely private
-```
-
-This is data privacy in JS without classes, and the mechanism behind module
-state, memoization, debouncing, and every "factory function" you've used.
-
-### Closures capture *variables*, not values
-
-```js
-const fns = [];
-for (var i = 0; i < 3; i++) fns.push(() => i);
-fns.map(f => f());              // [3, 3, 3]  ← all share one `i`
-
-const fns2 = [];
-for (let j = 0; j < 3; j++) fns2.push(() => j);
-fns2.map(f => f());             // [0, 1, 2]  ← fresh binding per iteration
-```
-
-The `var` version is why old code is full of `(function (i) { ... })(i)` IIFEs.
-
-### A practical one: `once` and `debounce`
-
-```js
-const once = fn => {
-  let done = false, result;
-  return (...args) => {
-    if (!done) { done = true; result = fn(...args); }
-    return result;
-  };
-};
-```
-
-Note the bug lurking in the obvious `memoize` version: caching `undefined`
-results makes the guard `if (cached)` wrong — use `Object.hasOwn(cache, key)` or
-a `Map`.
-
-## 6. Callbacks
-
-A callback is a function you hand to something else to call later.
-
-```js
-// Higher-order function: takes and/or returns a function
-function map(arr, fn) {
-  const out = [];
-  for (const item of arr) out.push(fn(item));
-  return out;
-}
-map([1, 2, 3], n => n * 2);      // [2, 4, 6]
-
-// Sync callback
-[1, 2, 3].forEach(n => console.log(n));
-
-// Async callback (Node style: error-first)
-import { readFile } from 'node:fs';
-readFile('a.txt', 'utf8', (err, data) => {
-  if (err) return console.error('failed:', err.message);
-  console.log(data);
-});
-```
-
-### Callback rules worth internalising
-
-1. **Error-first signature** `(err, result)` is the Node convention. Always check
-   `err` first and `return` on it, or you'll continue with `undefined`.
-2. **Don't call a callback twice.** In an async function, an early `return` after
-   the error branch is what prevents it.
-3. **Don't mix sync and async invocation** ("releasing Zalgo"): a callback that
-   sometimes fires immediately and sometimes later makes bugs that appear under
-   load only. Always defer (`queueMicrotask`, `process.nextTick`).
-4. **Callbacks that never fire** are worse than errors: a forgotten `next()` in
-   Express middleware hangs the request until it times out. Nothing logs.
-5. **Nested callbacks** ("callback hell") are why promises and `async`/`await`
-   exist. The nesting isn't the problem — the error handling and the inability to
-   `return` across levels are.
-
-### Inversion of control
-
-Passing a callback means handing control to someone else's code. Modern
-alternatives (promises, async iterators) exist largely to make that handoff
-composable and cancellable. When you write one, **always call it** on every path,
-including the error paths — that's the entire contract.
-
-## 7. IIFEs (still worth recognising)
-
-```js
-(function () { /* private scope */ })();
-(() => { /* arrow version */ })();
-
-// IIFE with async
-(async () => {
-  const data = await load();
-  console.log(data);
-})();
-```
-
-Before ES modules, an IIFE was the only way to get a private scope. You'll still
-see it for top-level `await` in scripts, and in build output. In modules, prefer
-modules; at top level of an ESM file you can just `await` directly.
-
-## 8. Recursion, and one caution
-
-```js
-const factorial = n => (n <= 1 ? 1 : n * factorial(n - 1));
-factorial(5);       // 120
-```
-
-JavaScript engines do **not** reliably implement tail-call optimisation (Safari
-is the historical exception; V8 does not). A tail-recursive function that works
-in a functional language will blow the stack (`RangeError: Maximum call stack
-size exceeded`) around ~10k frames. Convert deep recursion to a loop or an
-explicit stack.
-
-## 9. Purity and side effects (backend relevant)
-
-A **pure** function depends only on its arguments and returns the same output
-for the same input, with no side effects. Pure functions are trivially testable
-and safe to retry/memoize.
-
-```js
-// pure
-const total = items => items.reduce((a, i) => a + i.price, 0);
-
-// impure: reads outside state, mutates, does I/O
-function total2(items) {
-  items.forEach(i => { i.counted = true; });   // mutation of the input!
-  db.save(Date.now());                          // side effect
-  return items.reduce((a, i) => a + i.price, 0);
-}
-```
-
-For backend code, the useful discipline isn't "be 100% pure", it's **keep I/O at
-the edges** and make the logic in the middle pure. That's what makes handlers
-testable without a database.
-
-## 10. Summary table
-
-| | Declaration | Expression | Arrow |
-|---|---|---|---|
-| Hoisted | ✅ fully | ❌ (TDZ) | ❌ (TDZ) |
-| Has `this` | ✅ dynamic | ✅ dynamic | ❌ lexical |
-| `arguments` | ✅ | ✅ | ❌ |
-| `new`-able | ✅ | ✅ | ❌ |
-| Can be a method | ✅ | ✅ | ⚠️ wrong `this` |
-| Best for | top-level helpers | conditional definitions | callbacks, transforms |
-
-**Rules of thumb**
-
-- Default to `const fn = () => {}` for callbacks and small helpers.
-- Use `function` for anything using `this`, needing `new`, or being a method.
-- Use function declarations for hoisted helpers where order of definition reads
-  worse than order of use.
-- Name your functions — anonymous stack traces (`at <anonymous>`) waste hours.
+[← 01. Variables](./01-variables-data-types-operators.md) · [03 index](./README.md) · **Next:** [03. Objects and arrays](./03-objects-and-arrays.md) →

@@ -1,65 +1,31 @@
 # JavaScript
 
-Language-level JavaScript, independent of the runtime. Everything here runs in a
-browser or in Node — nothing depends on `fs`, the DOM, or any framework.
+> You don't need to know all of JavaScript to build a backend. But you do need to know the twenty things that surprise everybody.
 
-## Contents
+| # | Topic | In one sentence |
+|---|---|---|
+| 03 | [JavaScript fundamentals](./03-javascript-fundamentals/) | values, functions, lists, errors, JSON |
+| 06 | [Asynchronous JavaScript](./06-async-javascript/) | waiting for the database without standing still |
 
-| # | Topic | Covers |
-|---|-------|--------|
-| 03 | [JavaScript Fundamentals](./03-javascript-fundamentals/) | variables & types, functions & `this`, objects & arrays, array methods, template literals, ES6+ (spread/rest/modules), error handling, JSON |
-| 06 | [Asynchronous JavaScript](./06-async-javascript/) | callbacks, promises, async/await, the event loop, timers & `nextTick` |
+The numbers belong to the whole course ([roadmap](../ROADMAP.md)). Between the two come [04. What is Node.js?](../Foundations/04-nodejs-core/) and [05. Node.js essentials](../Foundations/05-nodejs-essentials/).
 
-> **On the numbering:** numbers match the master curriculum outline (topic 3 and
-> topic 6), so they stay stable as topics are added and cross-links never drift.
-> That's why this folder starts at 03 — topics 1, 2, 4 and 5 live in
-> [Foundations](../Foundations/) because they're about the platform and the
-> machine rather than the language. Say the word if you'd prefer 01/02
-> sequential numbering instead.
+## Is it the language, or is it Node?
 
-## Why JavaScript gets its own folder
+If something goes wrong, this question saves you a lot of searching:
 
-`Foundations/` is about **the environment**: the network, the shell, the Node
-runtime. This folder is about **the language**: semantics that are identical
-whether the code runs in a browser, a worker, or a server process.
-
-That split matters when you're debugging, because it tells you where to look:
-
-| Symptom | Likely home |
+| The error says | Look here |
 |---|---|
-| `undefined is not a function`, `this` is wrong, coercion surprise | language — here |
-| `ECONNREFUSED`, `EACCES`, event-loop lag, module not found | environment — `Foundations/` |
-| `TypeError: x is not iterable` from a promise chain | language, async — [topic 06](./06-async-javascript/) |
+| `Cannot read properties of undefined` | the language: [objects](./03-javascript-fundamentals/03-objects-and-arrays.md) |
+| `x is not a function` | the language: [functions](./03-javascript-fundamentals/02-functions.md) |
+| `Unexpected token '<' … is not valid JSON` | [JSON](./03-javascript-fundamentals/08-json.md). You've received a web page |
+| `Promise { <pending> }` | [async](./06-async-javascript/03-async-await.md). An `await` is missing |
+| `ECONNREFUSED`, `ENOENT`, `EADDRINUSE` | the world outside: [network](../Foundations/01-how-the-internet-works/), [files](../Foundations/07-builtin-node-modules/02-fs.md), [ports](../Foundations/09-essential-dev-tools/01-nodemon.md) |
+| `Cannot find module` | [modules](../Foundations/05-nodejs-essentials/05-es-modules.md), [npm](../npm/) |
 
-## How the two topics connect
+## You prefer another language?
 
-The fundamentals topic deliberately stops at **synchronous** JavaScript. Topic 06
-picks up exactly where the promises-shaped hole in topic 3 was left:
+Then read [topic 18](../Languages/18-one-api-five-languages/) first. It has the same API in Node.js, Python, Go, Java and C#. In the notes here, look for the tables "in your language". Money, time, text and errors cause the same trouble everywhere, and only the names are different.
 
-```
-03-fundamentals                      06-async
-─────────────────                    ─────────
-types, coercion                      callbacks
-functions, closures  ────────────▶   promises
-objects, arrays                      async/await
-error handling       ────────────▶   error handling across async boundaries
-JSON                                 the event loop that runs it all
-```
+---
 
-Two fundamentals notes are prerequisites worth reading twice:
-
-- [Functions](./03-javascript-fundamentals/02-functions.md) — closures
-  and callbacks are the substrate of everything async.
-- [Error handling](./03-javascript-fundamentals/07-error-handling.md) — the async
-  section on `try/catch` not catching rejections only makes sense afterwards.
-
-## Reading order
-
-1. [Fundamentals](./03-javascript-fundamentals/) — in file order.
-2. [Async deep dive](./06-async-javascript/) — in file order; the event loop note
-   is the one to reread once you've written real `await` code.
-
-For the runtime side of the same story (libuv, thread pool, `EventEmitter`,
-streams), continue to
-[Node.js core](../Foundations/04-nodejs-core/) and
-[Node.js essentials](../Foundations/05-nodejs-essentials/).
+[← Start page](../README.md) · [Roadmap](../ROADMAP.md) · **Next:** [03. JavaScript fundamentals](./03-javascript-fundamentals/) →

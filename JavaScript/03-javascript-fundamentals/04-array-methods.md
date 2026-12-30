@@ -1,358 +1,179 @@
 # Array Methods: `map`, `filter`, `reduce`, `forEach`
 
-The higher-order array methods replace most `for` loops. The rule that makes them
-easy: **decide whether you want a new array, a single value, or a side effect**,
-then pick the method for that.
+> With 10 test orders, your page takes 2 milliseconds. With 4,000 real ones, it takes 5 seconds. The reason is one line that you found in a tutorial.
 
-| You want | Method |
-|----------|--------|
-| A new array, one item per input | `map` |
-| A new array, a subset of input | `filter` |
-| A new array, flattening mapped results | `flatMap` |
-| One value out of many | `reduce` |
-| A boolean | `some`, `every`, `includes` |
-| One matching element | `find`, `findLast` |
-| Its index | `findIndex`, `findLastIndex` |
-| A side effect (logging, writing) | `forEach` |
-| To chain further | any of the above that returns an array |
+> **Verification:** [`report`](./examples/) was run in Node.js, Python and Go. The times come from [`slow-lists.mjs`](./examples/slow-lists.mjs) on a normal laptop.
 
-## 1. `map` — transform each element
+**New to this?** Read sections 1 to 3.
 
-```js
-const prices = [10, 20, 30];
+## 1. Which one do I need?
 
-const withTax = prices.map(p => p * 1.2);        // [12, 24, 36]
-const users = [{ n: 'a' }, { n: 'b' }];
-const names = users.map(u => u.n);               // ['a', 'b']
-const withIndex = prices.map((p, i) => `${i}: ${p}`);  // ['0: 10', ...]
+```mermaid
+flowchart TB
+  q{{"What do you want?"}}
+  q -->|"only some of them"| f["filter"]
+  q -->|"something from each"| m["map"]
+  q -->|"exactly one"| g["find"]
+  q -->|"yes or no"| s["some, every"]
+  q -->|"one number"| r["reduce"]
+  q -->|"do something with each"| o["for … of"]
 ```
 
-Contract:
-
-- Returns a **new array, always the same length** (missing items stay missing).
-- Never mutates the input — *unless* your callback mutates the element objects,
-  which it can, because they're shared references.
-- The callback receives `(element, index, array)`. That third argument is rarely
-  needed and is the cause of a famous bug — see §7.
-
 ```js
-// Identity is a valid no-op copy
-const copy = arr.map(x => x);        // prefer [...arr]
-
-// Mapping to objects: parens required for the implicit return
-const objs = prices.map(p => ({ price: p }));   // ✅
-const bad  = prices.map(p => { price: p });     // ❌ all undefined
+teas.filter((tea) => tea.inStock)        // a shorter list
+teas.map((tea) => tea.name)              // same length, other content
+teas.find((tea) => tea.id === 7)         // one tea, or undefined
+teas.some((tea) => tea.cents > 1000)     // true or false
+teas.reduce((sum, tea) => sum + tea.cents, 0)   // a total
+for (const tea of teas) { console.log(tea.name); }
 ```
 
-## 2. `filter` — keep matching elements
+Always write `find`, and not `filter(…)[0]`. It stops as soon as it has found one, and it says what you mean.
+
+## 2. A real report
+
+How much has each customer paid? Four steps, and each is one line:
 
 ```js
-const nums = [1, 2, 3, 4, 5, 6];
+const total = (order) => order.items.reduce((sum, item) => sum + item.cents * item.quantity, 0);
 
-nums.filter(n => n % 2 === 0);              // [2, 4, 6]
-nums.filter(n => n > 100);                  // []  — empty, never undefined
+const paid = orders.filter((order) => order.paid);
+const perCustomer = Map.groupBy(paid, (order) => order.customer);
 
-const users = [{ active: true, name: 'a' }, { active: false, name: 'b' }];
-users.filter(u => u.active).map(u => u.name);   // ['a']
-
-// Truthiness gotcha
-const values = [0, 1, '', 'x', null, undefined, NaN, [], {}];
-values.filter(Boolean);                     // [1, 'x', [], {}] — [] and {} survive!
+const report = [...perCustomer]
+  .map(([customer, list]) => ({ customer, orders: list.length, cents: list.reduce((sum, order) => sum + total(order), 0) }))
+  .toSorted((a, b) => b.cents - a.cents);
 ```
 
-`filter(Boolean)` removes falsy values only — empty arrays and objects stay,
-because they're truthy. To drop those as well you need an explicit check.
+```console
+$ node report.mjs
+Bob  1 orders  30.90
+Ada  2 orders  29.70
+```
 
-`filter` + `map` is the most common chain in application code. Combine them into
-`flatMap` when you're mapping to zero-or-more values:
+The same in [Python](./examples/report.py) and [Go](./examples/report.go). In Go you'll write loops for this. That's normal there.
+
+**But ask yourself first where the data comes from.** If it's from a database, let the database calculate: `SELECT customer, count(*), sum(cents) … GROUP BY customer`. It's faster, and you don't have to load 100,000 orders into memory to get 20 lines.
+
+## 3. The most common mistakes
+
+| Mistake | What happens |
+|---|---|
+| `list.map((x) => { x.name })` | a list full of `undefined`. The `return` is missing |
+| `reduce` without the last value (`, 0`) | for an empty list: `TypeError: Reduce of empty array with no initial value`. So it breaks for the first customer without orders |
+| `list.forEach(async (x) => { await … })` | [nobody waits](../06-async-javascript/03-async-await.md). Take `for … of` |
+| `map` only to do something | works, but everybody looks for the result. `for … of` |
+| `list.includes({ id: 1 })` | always `false`. It's [another object](./03-objects-and-arrays.md). `some((x) => x.id === 1)` |
+| `[].every(…)` | is `true`! "All 0 checks passed" |
+
+The last one is a security hole in disguise. `user.permissions.every(isAllowed)` says **yes** for someone who has no permissions at all.
+
+## 4. ⚠️ Two lines that get slower and slower
+
+**First: searching a list inside of a loop.** Which orders are shipped?
 
 ```js
-// filter + map (two passes)
-users.filter(u => u.active).map(u => u.name);
-
-// flatMap (one pass, when the mapper can return [] or [x])
-users.flatMap(u => (u.active ? [u.name] : []));
+orders.filter((order) => shipped.includes(order.id))     // ❌
 ```
 
-## 3. `reduce` — fold to a single value
-
-The signature is `reduce((accumulator, current, index, array) => newAcc, initial)`.
+`includes` looks at one after the other. With 20,000 orders and 20,000 shipped ones, that's up to 400 million comparisons. A `Set` finds it at once:
 
 ```js
-// Sum
-[1, 2, 3, 4].reduce((sum, n) => sum + n, 0);        // 10
-
-// Total price of a cart
-const total = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
-
-// Group by key — the most useful reduce pattern
-const byRole = users.reduce((acc, user) => {
-  (acc[user.role] ??= []).push(user.name);
-  return acc;
-}, {});
-
-// Count occurrences
-const counts = words.reduce((acc, w) => {
-  acc[w] = (acc[w] ?? 0) + 1;
-  return acc;
-}, {});
-
-// Build a lookup map (O(1) access instead of O(n) find)
-const byId = users.reduce((acc, u) => {
-  acc[u.id] = u;
-  return acc;
-}, {});
-
-// Flatten one level
-[[1, 2], [3], []].reduce((acc, cur) => acc.concat(cur), []);   // [1,2,3]
-
-// Maximum without mutating
-const max = nums.reduce((a, b) => (b > a ? b : a), -Infinity);
+const known = new Set(shipped);
+orders.filter((order) => known.has(order.id))            // ✅
 ```
 
-### The initial value: not optional, really
+**Second: this popular `reduce`.** You'll find it in countless tutorials, because it's so elegant:
 
 ```js
-[1, 2, 3].reduce((a, b) => a + b);         // 6 — works, first element is the start
-[].reduce((a, b) => a + b);                // TypeError: Reduce of empty array with no initial value
-['a'].reduce((a, b) => a + b);             // 'a' — callback never called!
-
-[].reduce((a, b) => a + b, 0);             // 0 — safe
+orders.reduce((all, order) => ({ ...all, [order.id]: order }), {})     // ❌
 ```
 
-**Always pass an initial value.** Without it:
-
-- an empty array throws,
-- a single-element array returns that element *without running your callback*
-  (so any setup in the callback silently doesn't happen),
-- the accumulate type is the element type, so `reduce((a, b) => a + b)` over
-  objects gives you nonsense instead of an error.
-
-The initial value also declares your accumulator's type, which is the difference
-between a working reduce and a `undefined` epidemic.
-
-### When not to use `reduce`
-
-`reduce` is powerful and it makes code unreadable when it does too much. Two
-checks:
-
-1. If the callback needs a comment to explain, write a loop or `.forEach` with a
-   named accumulator — or extract a named reducer function.
-2. If you're using it only for a side effect (`reduce((_, x) => { log(x) })`),
-   you want `forEach`.
-
-Also: `reduce` has no early exit. For "sum until we exceed the limit", a `for`
-loop with `break` is correct and faster. (`some`/`every` are the early-exit
-booleans.)
-
-## 4. `forEach` — side effects only
+In each round, `{ ...all }` copies **everything so far**. Then:
 
 ```js
-[1, 2, 3].forEach((n, i) => console.log(i, n));
-
-// It ALWAYS returns undefined — this is the #1 misuse
-const doubled = [1,2].forEach(n => n * 2);   // undefined, not [2,4]
+new Map(orders.map((order) => [order.id, order]))        // ✅
 ```
 
-Contract and limits:
+```console
+$ node slow-lists.mjs
+--- which of 5000 orders are shipped?
+list.includes(id)                            52 ms
+set.has(id)                                  6 ms
+--- which of 20000 orders are shipped?
+list.includes(id)                            655 ms
+set.has(id)                                  9 ms
+--- find 1000 orders by id later
+reduce with { ...all, [id]: order }          140 ms
+new Map(…)                                   0 ms
+--- find 4000 orders by id later
+reduce with { ...all, [id]: order }          5085 ms
+new Map(…)                                   1 ms
+```
 
-- Returns `undefined`. Never chain it, never assign it.
-- **No `break`, no `continue`.** `return` inside the callback is `continue`.
-- Skips holes in sparse arrays (unlike `for...of`, which yields `undefined`).
-- **It does not await.** An `async` callback is fire-and-forget.
+Look at how it grows. Four times as many orders, and it doesn't take four times as long, but **thirty-six** times. That's why nobody notices it during development. And in Node, [everybody else waits](../../Foundations/04-nodejs-core/03-blocking-vs-non-blocking.md) during these 5 seconds.
+
+The idea behind it has a name, "Big O". What you need of it: **a loop inside of a loop gets dangerous when both lists grow.** `includes`, `find`, `indexOf` and `{ ...all }` are hidden loops.
+
+## 5. One more with large lists (For later)
 
 ```js
-// ❌ silently broken: nothing is awaited, order is not guaranteed
-items.forEach(async item => {
-  await save(item);
-});
-console.log('done early');       // runs before saves finish
-
-// ✅ sequential
-for (const item of items) {
-  await save(item);
-}
-
-// ✅ concurrent, then wait for all
-await Promise.all(items.map(item => save(item)));
+Math.max(...numbers)          // RangeError: Maximum call stack size exceeded
+all.push(...more)             // the same
 ```
 
-That last pattern — `map` + `Promise.all` — is the correct way to do concurrent
-async work over an array. It's also a footgun if `items` is huge: thousands of
-simultaneous requests will exhaust sockets or hit rate limits. Batch it, or use a
-concurrency-limited helper.
+With 200,000 entries, both of them crashed here. The dots hand over each entry as a separate argument, and there's a limit. Use `reduce` for the largest number, and a loop for `push`. Also, `Math.max()` for an empty list is `-Infinity`.
 
-## 5. Boolean and search methods
+## 6. Good to know (For later)
 
 ```js
-const users = [{ id: 1, active: true }, { id: 2, active: false }];
+Map.groupBy(orders, (o) => o.status)          // Node 21+
+list.flatMap((order) => order.items)          // all items of all orders in one list
+list.entries()                                // position and value
+[...new Set(list)]                            // without duplicates
 
-users.some(u => u.active);            // true   — at least one
-users.every(u => u.active);           // false  — all
-users.find(u => u.id === 2);          // { id: 2, ... }  |  undefined
-users.findIndex(u => u.id === 2);     // 1                |  -1
-users.findLast(u => u.active);        // ES2023
-users.findLastIndex(u => u.active);   // ES2023
-
-[1, 2, NaN].includes(NaN);            // true   (SameValueZero)
-[1, 2, NaN].indexOf(NaN);             // -1     (=== won't match NaN)
-[1, 2, 3].includes(2);                // true
-[{a:1}].includes({a:1});              // false! — identity, not deep equality
+orders.values().filter(isPaid).map(total).take(10).toArray()   // Node 22+
 ```
 
-Two vacuous-truth facts that interviews love:
+The last one is lazy. It stops after 10 results, and doesn't build a complete list for each step.
 
-```js
-[].some(x => true);                   // false — nothing to satisfy it
-[].every(x => false);                 // true  — vacuously all satisfy it
+## In your language
+
+| | Node.js | Python | Go | Java | C# |
+|---|---|---|---|---|---|
+| filter, map | `.filter().map()` | `[f(x) for x in xs if ok(x)]` | a loop | `.stream().filter().map()` | `.Where().Select()` |
+| add up | `.reduce()` | `sum(…)` | a loop | `.mapToInt().sum()` | `.Sum()` |
+| group | `Map.groupBy` | `defaultdict(list)` | a loop with a `map` | `groupingBy` | `.GroupBy()` |
+| find quickly | `Set`, `Map` | `set`, `dict` | `map` | `HashSet`, `HashMap` | `HashSet`, `Dictionary` |
+
+## Cheat sheet
+
+```
+filter   some of them          find     exactly one, or undefined
+map      something from each   some     at least one?     every   all? ([] → true!)
+reduce(fn, 0)                  never without the start value
+for … of                       to do something. Works with await and break
+Set / Map                      if you look something up inside a loop
+never { ...all } in a reduce
+data from a database?          let the database count and sort
 ```
 
-`every` on an empty array returning `true` is the reason a badly written
-validation ("all fields valid") passes for zero fields.
+## Practice
 
-And a real trap: `includes`/`indexOf` are **reference** comparisons for objects.
-To find an object by value, use `find` with a predicate, or compare a key.
+You have 5,000 orders and 5,000 customers, and want to write the customer's name into each order. Your code: `orders.map((o) => ({ ...o, name: customers.find((c) => c.id === o.customerId).name }))`. Find two problems.
 
-## 6. Flattening, grouping, and newer helpers
+<details>
+<summary>Answer</summary>
 
-```js
-[[1, 2], [3, [4]]].flat();            // [1, 2, 3, [4]]  — one level
-[[1, [2, [3]]]].flat(Infinity);       // [1, 2, 3]
+1. `find` inside of `map` is a loop in a loop: up to 25 million steps. First build `const byId = new Map(customers.map((c) => [c.id, c]))`, then `byId.get(o.customerId)`.
+2. If a customer has been deleted, `find` gives `undefined`, and `.name` throws. The whole list fails because of one old order. `byId.get(o.customerId)?.name ?? '(deleted)'`.
 
-[1, 2].flatMap(n => [n, n * 10]);     // [1, 10, 2, 20]
-[1, 2].flatMap(n => (n > 1 ? [n] : []));   // [2]  — filter+map in one pass
+(And the `{ ...o }` is fine here. It only copies one small order each time, and not everything so far.)
 
-// Grouping (ES2024 / Node 21+)
-Object.groupBy(users, u => u.active);      // { true: [...], false: [...] }
-const m = Map.groupBy(users, u => u.role); // Map keyed by any value
+And if it comes from a database: a `JOIN`.
 
-// Non-mutating sort/reverse/splice (ES2023)
-arr.toSorted((a, b) => a - b);
-arr.toReversed();
-arr.toSpliced(1, 2, 'x');
-arr.with(0, 'new');                        // copy with index 0 replaced
+</details>
 
-// Iterator helpers (very new; check your runtime)
-// arr.values().map(fn).toArray()
-```
+---
 
-## 7. Mutating vs non-mutating — the table to memorise
-
-**Returns a new array (safe to chain):**
-
-| Method | Result |
-|--------|--------|
-| `map` | same length, transformed |
-| `filter` | subset |
-| `slice` | subarray |
-| `concat` | joined arrays |
-| `flat`, `flatMap` | flattened |
-| `toSorted`, `toReversed`, `toSpliced`, `with` | copies (ES2023) |
-| `keys`, `values`, `entries` | iterators (not arrays) |
-
-**Mutates the original (dangerous in chains):**
-
-| Method | Effect |
-|--------|--------|
-| `push`, `pop` | end |
-| `shift`, `unshift` | start — **O(n)** |
-| `splice` | insert/remove anywhere |
-| `sort`, `reverse` | in-place reorder |
-| `fill`, `copyWithin` | in-place writes |
-
-The single most common production bug from this table:
-
-```js
-const original = [3, 1, 2];
-const sorted = original.sort((a, b) => a - b);
-// `original` is now [1, 2, 3] too — sort returned the same array
-```
-
-If the array came from state (React, Redux, a shared module constant), mutating it
-silently breaks change detection. Use `toSorted`, or `[...arr].sort(...)` on older
-runtimes.
-
-## 8. The classic bugs
-
-### `map(parseInt)`
-
-```js
-['1', '2', '3'].map(parseInt);        // [1, NaN, NaN]
-```
-
-Because `map` passes `(element, index, array)`, and `parseInt(string, radix)`
-treats the index as the radix: `parseInt('2', 1)` and `parseInt('3', 2)` are
-invalid. Fix:
-
-```js
-['1', '2', '3'].map(s => parseInt(s, 10));    // [1, 2, 3]
-['1', '2', '3'].map(Number);                  // [1, 2, 3]
-```
-
-Same class of bug hits any callback whose second parameter is meaningful:
-`['1','2'].map(parseFloat)` is fine (parseFloat takes one arg), but
-`.map(String)` and `.map(Math.max)` are also surprising.
-
-### Sorting numbers as strings
-
-```js
-[10, 9, 1].sort();                    // [1, 10, 9]
-[10, 9, 1].sort((a, b) => a - b);     // [1, 9, 10]
-```
-
-### Mutating while iterating
-
-```js
-const arr = [1, 2, 3, 4];
-// ❌ skipping elements because indices shift
-for (let i = 0; i < arr.length; i++) {
-  if (arr[i] % 2 === 0) arr.splice(i, 1);
-}
-// ✅ filter returns a new array
-const evensRemoved = arr.filter(n => n % 2 !== 0);
-```
-
-### `forEach` for building a result
-
-```js
-// ❌
-const out = [];
-arr.forEach(x => out.push(x * 2));
-
-// ✅
-const out2 = arr.map(x => x * 2);
-```
-
-### Chaining without thinking about cost
-
-Each method is a full pass and allocates an intermediate array. For three chained
-methods over 10 items that's irrelevant. Over 100k items in a hot path, a single
-`for` loop wins. Profile before optimising; readability first, but know the cost.
-
-```js
-// 3 passes, 2 intermediate arrays
-users.filter(u => u.active).map(u => u.name).filter(Boolean);
-
-// 1 pass
-const names = [];
-for (const u of users) if (u.active && u.name) names.push(u.name);
-```
-
-## 9. Cheat sheet
-
-```js
-arr.map(fn)                  // transform → new array, same length
-arr.filter(fn)               // subset → new array
-arr.reduce(fn, init)         // fold → single value (ALWAYS pass init)
-arr.flatMap(fn)              // map + flatten one level
-arr.forEach(fn)              // side effects, returns undefined, no break
-arr.some(fn) / every(fn)     // booleans
-arr.find(fn) / findIndex(fn) // first match / index
-arr.includes(x)              // value membership (NaN-safe)
-arr.slice(a, b)              // copy range (non-mutating)
-arr.splice(a, n, ...items)   // mutate range (mutating)
-arr.toSorted(cmp)            // non-mutating sort (ES2023)
-arr.join(sep)                // string
-arr.at(-1)                   // last
-[...new Set(arr)]            // dedupe
-```
+[← 03. Objects and arrays](./03-objects-and-arrays.md) · [03 index](./README.md) · **Next:** [05. Template literals](./05-template-literals.md) →
