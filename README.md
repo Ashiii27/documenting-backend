@@ -101,6 +101,8 @@ note says that too.
   - [Authentication and Authorization](./Security/19-authentication-and-authorization/) —
     passwords, sessions and tokens, stolen tokens, ownership checks, logging in with
     Google, and the reset and two-factor flows people forget.
+  - [API Security](./Security/20-api-security/) — injection, server-side request forgery,
+    CORS, rate limits, secrets and dependencies, each with the attack and the fix.
 - **[Languages](./Languages/)** — the same ideas outside JavaScript.
   - [One API, Five Languages](./Languages/18-one-api-five-languages/) — one small API in
     Node.js, Python, Go, Java and C#, checked by one shared test.

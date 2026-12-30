@@ -80,7 +80,7 @@ same moment, reproduce it, and fix it.
 | # | Topic | Status |
 |---|---|---|
 | 19 | [Authentication and Authorization](./Security/19-authentication-and-authorization/) | ✅ |
-| 20 | API security | 🚧 |
+| 20 | [API Security](./Security/20-api-security/) | ✅ |
 | 21 | Testing | 🚧 |
 
 **Move on when you can:** log in as one user, try to read another user's data, and

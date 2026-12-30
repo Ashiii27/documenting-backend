@@ -8,6 +8,7 @@ internet, where strangers will try every door within hours of it going live.
 | # | Topic | Notes |
 |---|-------|-------|
 | 19 | Authentication and Authorization | [19-authentication-and-authorization/](./19-authentication-and-authorization/) |
+| 20 | API Security | [20-api-security/](./20-api-security/) |
 
 ## How to use what you learn here
 
