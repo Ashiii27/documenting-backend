@@ -39,6 +39,11 @@ language would write it; do not translate the JavaScript line by line.
 - **Charts with numbers** come from `node scripts/draw_charts.mjs`, which uses the same numbers as
   the examples. Change the script and run it again; don't edit the images by hand.
 
+## The website
+
+The [website](https://ashiii27.github.io/documenting-backend/) is built from these same files, so there's
+nothing extra to do. To look at it on your computer first, see [`website/`](./website/).
+
 ## Before you push
 
 ```bash

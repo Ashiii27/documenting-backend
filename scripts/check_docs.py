@@ -13,7 +13,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ENTRY = "README.md"  # the front page: nothing has to link to it
+# Nothing has to link to these: the front page, the website's home page, and GitHub's form
+ENTRIES = {"README.md", "website/home.md", ".github/PULL_REQUEST_TEMPLATE.md"}
 
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 HEADING = re.compile(r"#{1,6}\s+(.*?)\s*#*$")
@@ -73,7 +74,7 @@ def main():
         if unclosed:
             problems.append(f"{name}:{unclosed}: code block is never closed")
 
-    links, linked = 0, {ENTRY}
+    links, linked = 0, set(ENTRIES)
     for name in files:
         for number, line in prose[name]:
             line = re.sub(r"`[^`]*`", "code", line)  # ignore links inside inline code

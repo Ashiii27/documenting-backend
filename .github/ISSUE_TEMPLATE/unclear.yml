@@ -1,0 +1,12 @@
+name: I don't understand something
+description: If you're stuck, others are too. This is one of the most useful things you can tell us
+labels: [unclear]
+body:
+  - type: input
+    id: where
+    attributes: { label: Which note, and which part? }
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes: { label: Where did you get stuck?, description: "What did you expect? What confused you? There are no stupid questions." }
+    validations: { required: true }

@@ -1,0 +1,17 @@
+name: Add an example in another language
+description: Python, Go, Java, C# or something else
+labels: [language, help wanted]
+body:
+  - type: input
+    id: where
+    attributes: { label: Which note? }
+    validations: { required: true }
+  - type: input
+    id: language
+    attributes: { label: Which language and framework? }
+    validations: { required: true }
+  - type: checkboxes
+    id: self
+    attributes:
+      label: Who does it?
+      options: [{ label: I'd like to write it myself }]

@@ -1,13 +1,40 @@
-# documenting-backend
+[![Learn backend development by watching it break](./.github/preview.png)](https://ashiii27.github.io/documenting-backend/)
 
-Learn backend development from zero: how the internet works, how to build an API,
-how to store data safely, and how to keep a system running when things go wrong.
+# Learn Backend Development
 
-You don't need any experience to start. If you already build APIs, you can jump
-straight to the parts you're missing.
+[![checks](https://github.com/Ashiii27/documenting-backend/actions/workflows/checks.yml/badge.svg)](https://github.com/Ashiii27/documenting-backend/actions/workflows/checks.yml)
 
-**[Open the roadmap →](./ROADMAP.md)** It gives the order to learn things in, where
-to start for your level, and how to tell when you're ready to move on.
+A free course, from "what is a server?" to system design and job interviews. 34 topics in 10 stages.
+You run code that looks right, see what really happens, and then fix it.
+
+**[Read it as a website](https://ashiii27.github.io/documenting-backend/)** (with search) ·
+**[Open the roadmap](./ROADMAP.md)** (in which order, and where to start for your level)
+
+## Six things that look right
+
+Each of these is an example you can start yourself:
+
+| What you do | What happens | Why |
+|---|---|---|
+| 20 people borrow the last copy of a book at once | **17 of them get it** | [Service layer](./Express/16-database-to-express/03-service-layer.md) |
+| 50 orders at once, saved in a JSON file | **1 is left**, and there's no error | [Why databases?](./Database/14-data-persistence-concepts/01-why-we-need-databases.md) |
+| `deleteMany({ where: { orderId: id } })` with a typo, so `id` is `undefined` | **the whole table is empty** | [CRUD with Prisma](./Database/15b-postgresql-prisma/05-crud-with-prisma-client.md) |
+| Ada logs out | **her access token still works** | [Staying logged in](./Security/19-authentication-and-authorization/03-staying-logged-in.md) |
+| You deploy while 20 visitors click around | **112 requests fail**. Done differently: none | [Deploying](./Operations/28-docker-cicd-deployment/02-deploying-while-people-use-it.md) |
+| 3 people upload 90 MB each | **317 MB more memory**. Done differently: 33 | [File uploads](./BeyondREST/26-realtime-webhooks-uploads/04-file-uploads.md) |
+
+## Who it's for
+
+| You | Start with |
+|---|---|
+| have never programmed | [Stage 1](./ROADMAP.md#stage-1-how-computers-talk-to-each-other), and take your time |
+| know JavaScript | Stage 1, then skim Stage 2 |
+| come from Python, Go, Java or C# | [the same API in five languages](./Languages/18-one-api-five-languages/) |
+| already build APIs | [Stage 4](./ROADMAP.md#stage-4-store-data-without-losing-it), and everything after it |
+| want to see how it all fits together | [one complete project](./production-grade-expressjs-backend-guide.md), explained file by file |
+| have interviews soon | [System design](./SystemDesign/32-system-design/) and [getting the job](./Career/34-getting-the-job/) |
+
+The main path uses Node.js. Many notes also show how it's done in Python, Go, Java and C#.
 
 ## What a backend does
 
@@ -55,7 +82,7 @@ note says that too.
 - From Stage 4: [Docker](https://docs.docker.com/get-docker/), or PostgreSQL installed
   directly
 
-## Contents
+## Everything in it
 
 - **[Foundations](./Foundations/)** — the layer-zero concepts: networking, HTTP,
   DNS, addressing.
@@ -181,7 +208,10 @@ note says that too.
 ## Contributing
 
 Found a mistake, or want to add an example in your language? See
-[CONTRIBUTING.md](./CONTRIBUTING.md).
+[CONTRIBUTING.md](./CONTRIBUTING.md). No contribution is too small: one wrong word corrected
+helps everybody who comes after you.
+
+If the course helped you, a star helps others find it.
 
 ## License
 

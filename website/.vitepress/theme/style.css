@@ -1,0 +1,20 @@
+:root {
+  --vp-c-brand-1: #2e7d4f;
+  --vp-c-brand-2: #379560;
+  --vp-c-brand-3: #2e7d4f;
+  --vp-c-brand-soft: rgba(46, 125, 79, 0.14);
+}
+.dark {
+  --vp-c-brand-1: #6fcf97;
+  --vp-c-brand-2: #4fb67b;
+  --vp-c-brand-3: #2e7d4f;
+}
+.mermaid { margin: 16px 0; min-height: 80px; overflow-x: auto; }
+.mermaid svg { height: auto; }
+.vp-doc details { margin: 16px 0; }
+.vp-doc summary { cursor: pointer; }
+
+/* On a phone, the picture would touch the heading below it. */
+@media (max-width: 959px) {
+  .VPHero .image { margin-bottom: 0; }
+}

@@ -9,3 +9,8 @@ obj/
 # Secrets
 .env
 !.env.example
+
+# The website
+website/.vitepress/.temp/
+website/.vitepress/cache/
+website/.vitepress/dist/

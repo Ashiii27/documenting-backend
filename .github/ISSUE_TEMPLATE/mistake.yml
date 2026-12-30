@@ -1,0 +1,15 @@
+name: Something is wrong
+description: A mistake in a note, code that doesn't run, or a link that leads nowhere
+labels: [mistake]
+body:
+  - type: input
+    id: where
+    attributes: { label: Where?, placeholder: "a link to the note, or its number, such as 16/03" }
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes: { label: What's wrong?, description: "If code doesn't run: what did you type, and what came out? Please remove passwords and tokens." }
+    validations: { required: true }
+  - type: input
+    id: versions
+    attributes: { label: Your versions, placeholder: "for example: Node 26.1, PostgreSQL 17, Windows with WSL" }
