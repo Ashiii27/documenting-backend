@@ -9,7 +9,7 @@ hero:
   actions:
     - { theme: brand, text: Start at the beginning, link: /Foundations/01-how-the-internet-works/ }
     - { theme: alt, text: Find my level, link: /ROADMAP#where-should-i-start }
-    - { theme: alt, text: View on GitHub, link: 'https://github.com/Ashiii27/documenting-backend' }
+    - { theme: alt, text: View on GitHub, link: 'https://github.com/Ashiii27/learn-backend-development' }
 features:
   - title: One copy, 17 loans
     details: Twenty people borrow the last book at the same moment. The code looks right, and seventeen of them get it.

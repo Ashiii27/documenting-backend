@@ -41,7 +41,7 @@ language would write it; do not translate the JavaScript line by line.
 
 ## The website
 
-The [website](https://ashiii27.github.io/documenting-backend/) is built from these same files, so there's
+The [website](https://ashiii27.github.io/learn-backend-development/) is built from these same files, so there's
 nothing extra to do. To look at it on your computer first, see [`website/`](./website/).
 
 ## Before you push

@@ -1,13 +1,13 @@
-[![Learn backend development by watching it break](./.github/preview.png)](https://ashiii27.github.io/documenting-backend/)
+[![Learn backend development by watching it break](./.github/preview.png)](https://ashiii27.github.io/learn-backend-development/)
 
 # Learn Backend Development
 
-[![checks](https://github.com/Ashiii27/documenting-backend/actions/workflows/checks.yml/badge.svg)](https://github.com/Ashiii27/documenting-backend/actions/workflows/checks.yml)
+[![checks](https://github.com/Ashiii27/learn-backend-development/actions/workflows/checks.yml/badge.svg)](https://github.com/Ashiii27/learn-backend-development/actions/workflows/checks.yml)
 
 A free course, from "what is a server?" to system design and job interviews. 34 topics in 10 stages.
 You run code that looks right, see what really happens, and then fix it.
 
-**[Read it as a website](https://ashiii27.github.io/documenting-backend/)** (with search) ·
+**[Read it as a website](https://ashiii27.github.io/learn-backend-development/)** (with search) ·
 **[Open the roadmap](./ROADMAP.md)** (in which order, and where to start for your level)
 
 ## Six things that look right

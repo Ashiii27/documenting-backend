@@ -4,7 +4,7 @@ import path from 'node:path';
 import { defineConfig, type DefaultTheme, type MarkdownRenderer } from 'vitepress';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
-const REPO = process.env.GITHUB_REPOSITORY ?? 'Ashiii27/documenting-backend'; // set by GitHub Actions
+const REPO = process.env.GITHUB_REPOSITORY ?? 'Ashiii27/learn-backend-development'; // set by GitHub Actions
 const [owner = '', name = ''] = REPO.split('/');
 const base = `/${name}/`;
 const site = `https://${owner.toLowerCase()}.github.io${base}`;
