@@ -1,133 +1,64 @@
 # Essential Dev Tools
 
-Four tools that turn "a script I run" into "a project other people can work on".
-None of them ship to production; all of them change how fast you can work.
+> Restart the server. Forget a setting. Discuss semicolons. Overlook a typing mistake. Four small tools take these four jobs away from you.
 
-| # | Tool | Note | One-line purpose |
-|---|------|------|------------------|
-| 01 | nodemon | [01-nodemon.md](./01-nodemon.md) | restart the server when files change |
-| 02 | dotenv | [02-dotenv.md](./02-dotenv.md) | load config/secrets from `.env` |
-| 03 | ESLint | [03-eslint.md](./03-eslint.md) | catch bugs and enforce conventions |
-| 04 | Prettier | [04-prettier.md](./04-prettier.md) | format code, and end arguments about it |
+> **Verification:** everything was run with Node.js 26.15, nodemon 3.1.15, dotenv 18.0.10, ESLint 10.17 and Prettier 3.10. The Python parts with Ruff 0.17.8, the Go parts with Go 1.27.
 
-Verified against: **nodemon 3.1.14**, **dotenv 18.0.9**, **ESLint 10.14.0**
-(`@eslint/js` 10.0.1, `globals` 17.14.0, `eslint-config-prettier` 10.1.8),
-**Prettier 3.9.10**, Node **v22.22.3**, npm **10.9.8**.
+## Notes
 
-All four are `devDependencies`:
+| # | Note | Does what | The thing courses forget |
+|---|---|---|---|
+| 1 | [nodemon](./01-nodemon.md) | restarts the server when you save | Node can do it alone by now |
+| 2 | [dotenv](./02-dotenv.md) | keeps settings and passwords out of your code | a `#` in your password cuts it off |
+| 3 | [ESLint](./03-eslint.md) | finds mistakes without running anything | it doesn't see a missing `await`, unless you help it |
+| 4 | [Prettier](./04-prettier.md) | makes all code look the same | your first use rewrites 500 files, and `git blame` |
 
-```bash
-npm install -D nodemon dotenv eslint @eslint/js globals prettier eslint-config-prettier
+**New to this?** Read 1 and 2 now. You'll need them on the first day of every project. Read 3 and 4 when you begin something that's going to last longer than a week.
+
+## Who comes when?
+
+```mermaid
+flowchart LR
+  s["save"] --> p["Prettier<br/>tidies up"] --> n["server<br/>restarts"] --> c["commit"] --> e["ESLint finds<br/>mistakes"] --> g["GitHub<br/>checks again"]
 ```
 
-## The mental model
+The last step is the important one. On your own computer, everybody can skip the checks. On GitHub, nobody can.
 
-Two of these tools are conveniences the runtime now provides, and two are not:
-
-```
-         ┌─────────────── what you get from Node itself ───────────────┐
-         │ node --watch           ≈ nodemon                            │
-         │ node --env-file=.env   ≈ dotenv                             │
-         └─────────────────────────────────────────────────────────────┘
-         ┌─────────────── what Node does NOT do ───────────────────────┐
-         │ ESLint    → correctness rules over an AST                   │
-         │ Prettier  → deterministic formatting                        │
-         └─────────────────────────────────────────────────────────────┘
-```
-
-So the honest version of this topic:
-
-- **nodemon / dotenv**: reach for the built-in flags first; keep the packages for
-  the cases the flags don't cover (`--exec`, polling, per-file env loading).
-- **ESLint / Prettier**: no built-in equivalent, and you want both. They answer
-  different questions and only appear to overlap.
-
-## How they fit together
-
-```
-  editor ──save──▶ Prettier (format)      ← automatic, no thought
-                        │
-                        ▼
-                 ESLint (correctness)      ← catches the real mistakes
-                        │
-                        ▼
-   npm run dev ──▶ nodemon / node --watch  ← restarts with .env loaded
-                        │
-                        ▼
-              git commit ──▶ lint-staged (format + lint changed files)
-                        │
-                        ▼
-              CI ──▶ prettier --check · eslint . · npm ci
-```
-
-Each skill: **format, then lint.** Prettier rewrites whole files from the AST;
-ESLint patches spans. Running ESLint's fixes on unformatted code produces churn, and
-running Prettier after ESLint can undo an auto-fix's layout.
-
-## A complete `package.json` for a Node service
+## Copy this into a new project
 
 ```json
 {
+  "type": "module",
   "scripts": {
-    "dev": "node --watch --env-file=.env src/index.js",
-    "dev:nodemon": "nodemon --signal SIGTERM src/index.js",
-    "start": "node src/index.js",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
+    "dev": "node --watch --env-file=.env src/server.js",
+    "start": "node src/server.js",
     "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "check": "npm run format:check && npm run lint"
-  },
-  "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "eslint": "^10.14.0",
-    "eslint-config-prettier": "^10.1.8",
-    "globals": "^17.14.0",
-    "nodemon": "^3.1.14",
-    "prettier": "^3.9.10"
+    "lint": "eslint . --max-warnings 0",
+    "check": "prettier --check . && npm run lint && node --test"
   }
 }
 ```
 
-Note there is no `dotenv` — `--env-file` covers the common case. Add it (and drop
-the flag) if you need `override`, per-path loading, or `.env.local` layering.
+```console
+$ npm install --save-dev eslint @eslint/js globals prettier
+```
 
-`npm run check` is the one command a pre-commit hook or CI job calls.
+`npm run check` is the only command you have to remember before you push. And GitHub runs exactly the same one, so there are no surprises. ([Topic 28](../../Operations/28-docker-cicd-deployment/) shows how.)
 
-## The three traps that account for most lost afternoons
+Notice what's **missing**: nodemon and dotenv. For most new projects, Node's own `--watch` and `--env-file` are enough. You should still know both, since you'll find them in nearly every existing project.
 
-**1. `EADDRINUSE` on every restart.** nodemon kills the old process with
-`SIGUSR2` by default, so a `SIGTERM` graceful-shutdown handler never runs and the
-port stays bound. Set `"signal": "SIGTERM"` in `nodemonConfig`.
+## The same four jobs in other languages
 
-**2. `process.env.DEBUG` is `"false"` — and truthy.** Every value from `.env` or
-`--env-file` is a string. `if (process.env.DEBUG)` is always true. Compare
-`=== 'true'`, and `Number()` your ports.
+| | Restart | `.env` | Find mistakes | Formatting |
+|---|---|---|---|---|
+| **Node.js** | `node --watch` | `node --env-file=.env` | ESLint | Prettier |
+| **Python** | `fastapi dev`, `uvicorn --reload` | `python-dotenv` | Ruff, and mypy for types | `ruff format` |
+| **Go** | `air` (not built in) | `godotenv` | **`go vet`** (built in), staticcheck | **`gofmt`** (built in) |
+| **Java** | Spring Boot DevTools | `application.properties` | SpotBugs, Error Prone | google-java-format |
+| **C#** | **`dotnet watch`** (built in) | `dotnet user-secrets` | analyzers (built in) | **`dotnet format`** (built in) |
 
-**3. ESLint and Prettier fighting over quotes.** ESLint 10 no longer ships
-stylistic rules by default, but any tutorial config that mentions `quotes`, `semi`,
-or `indent` will conflict with Prettier. Put `eslint-config-prettier` last in
-`eslint.config.mjs`.
+Go had the best idea of all. Its formatter came with the language from the beginning, and it has **no settings**. So all Go code in the world looks the same, and nobody discusses it.
 
-Bonus trap, because it's new: **`.eslintrc.json` does nothing in ESLint 10.** It
-exits with "couldn't find an eslint.config.* file". Every pre-2024 ESLint guide is
-for the old format.
+---
 
-## What to read first
-
-1. **[nodemon](./01-nodemon.md)** — the inner dev loop; also the best entry point
-   for understanding signals and process lifecycle.
-2. **[dotenv](./02-dotenv.md)** — config and secrets, and why "it's just a string"
-   breaks booleans.
-3. **[ESLint](./03-eslint.md)** — flat config, rule severity, exit codes.
-4. **[Prettier](./04-prettier.md)** — exit codes, ignore rules, and settling the
-   ESLint overlap once and for all.
-
-## Related
-
-- [npm/](../../npm/) — installing these as `devDependencies`, and the
-  `package-lock.json` that pins them.
-- [Node.js Essentials](../05-nodejs-essentials/) — `process.env`, CommonJS vs ESM
-  (which decides whether `require('dotenv').config()` is hoisted out of order).
-- [Built-in Node Modules](../07-builtin-node-modules/) — `fs.watch`, the primitive
-  both watchers are built on.
+[← 08. npm](../../npm/) · [Foundations](../README.md) · **Next:** [01. nodemon](./01-nodemon.md) →

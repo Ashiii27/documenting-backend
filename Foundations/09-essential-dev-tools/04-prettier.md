@@ -1,401 +1,153 @@
 # Prettier (code formatting)
 
-Prettier answers: *"does this code **look** the same as the rest of the code?"* It
-throws away your source formatting, parses it, and prints it again from scratch
-using its own rules.
+> "Please put a space here." "We use single quotes." Half of the comments in a review, and not one of them makes the program better.
 
-```bash
-prettier --write src/       # rewrite files in place
-prettier --check .          # verify in CI, change nothing
-```
+> **Verification:** all outputs come from Prettier 3.10.3 and Git 2.53.
 
-Its defining feature is that it has almost no options. That's the point: formatting
-stops being a discussion. Nobody reviews it, nobody argues tabs, and diffs stop
-containing whitespace.
+## 1. What it does
 
-> Verified on **Prettier 3.9.10**, Node v22.22.3.
-
-## 1. Install and run
-
-```bash
-npm install -D prettier
-```
-
-```json
-{
-  "scripts": {
-    "format": "prettier --write .",
-    "format:check": "prettier --check ."
-  }
-}
-```
-
-```bash
-npm run format
-```
-
-No plugin, no config file required — Prettier has meaningful defaults out of the
-box (2 spaces, double quotes, semicolons, 80 columns).
-
-`--check` is the CI mode: it prints a list of files that *would* change and exits
-non-zero. It never writes.
-
-## 2. What it does to ugly code
-
-Input:
+It reads your code, throws your formatting away, and prints it again in its own style:
 
 ```js
 const x={a:1,b:2,c:[1,2,3]}
 function   greet( name ){return `hello ${name}`}
-const long = "a very long string that goes past the eighty character print width limit for sure yes"
 if(x.a==1){console.log(greet('world'))}
-module.exports={x,greet,long}
 ```
 
-```console
-$ prettier ugly.js
+```js
 const x = { a: 1, b: 2, c: [1, 2, 3] };
 function greet(name) {
   return `hello ${name}`;
 }
-const long =
-  "a very long string that goes past the eighty character print width limit for sure yes";
 if (x.a == 1) {
   console.log(greet("world"));
 }
-module.exports = { x, greet, long };
 ```
 
-Note what it did **and didn't** do:
+The `==` is still there. **Prettier only changes how it looks, never what it does.** For the rest there's [ESLint](./03-eslint.md).
 
-- ✅ normalised spacing, braces, quotes, statement breaks
-- ✅ wrapped the over-long line
-- ❌ **did not** change `==` to `===` — that's a semantic change, ESLint's job
-- ❌ **did not** shorten the variable names, remove the unused import, or reorder
-  anything
+You may not like the style. Nobody likes all of it. That's fine, because it isn't about beautiful code. It's about **never talking about it again**.
 
-Prettier is deliberately not a linter. "Formatting" means only whitespace, quotes,
-and line breaks — never meaning.
-
-## 3. `--check` and exit codes
+## 2. Setting it up
 
 ```console
-$ prettier --check ugly.js
-Checking formatting...
-[warn] ugly.js
-[warn] Code style issues found in the above file. Run Prettier with --write to fix.
-$ echo $?
-1
+$ npm install --save-dev --save-exact prettier
+$ npx prettier --write .          # tidy everything up
+$ npx prettier --check .          # only look. For GitHub
 ```
 
-```console
-$ prettier --write ugly.js
-ugly.js 33ms
+`--save-exact`, because a new version may format differently. Everybody in the team needs the same one, or two people change the same file back and forth forever.
 
-$ prettier --check ugly.js
-Checking formatting...
-All matched files use Prettier code style!
-$ echo $?
-0
-```
+Then in your editor: install the extension, and switch on **"format on save"**. That's when it gets really good. You type anything, save, and everything jumps into place. If it **doesn't**, you've made a typing mistake.
 
-| Exit | Meaning | Where it shows up |
-|---|---|---|
-| `0` | everything formatted | CI green |
-| `1` | files would change | CI red: "run `npm run format`" |
-| `2` | Prettier failed (syntax error, bad option, missing file) | your code doesn't parse |
-
-The `2` case is the one people misread — a syntax error looks like a formatting
-failure:
-
-```console
-$ prettier --check broken.js
-Checking formatting...
-[error] broken.js: SyntaxError: Unexpected token (2:1)
-[error]   1 | const broken = {
-[error] > 2 |
-[error]     | ^
-Error occurred when checking code style in the above file.
-$ echo $?
-2
-```
-
-`[warn]` = unformatted. `[error]` = couldn't parse. Fix the syntax error first;
-formatting is a later problem.
-
-Also notice `--write` prints `<file> <n>ms` and says nothing else. Silence means
-success.
-
-## 4. Configuring it
-
-Prettier looks for the **nearest** config to each file, walking up from the file's
-directory. Verified:
-
-```console
-$ prettier --find-config-path src/math.js
-.prettierrc.json
-```
-
-Accepted filenames: `.prettierrc` (JSON or YAML), `.prettierrc.json`,
-`.prettierrc.yml`, `.prettierrc.js`/`.cjs`/`.mjs`, `prettier.config.js`, or a
-`"prettier"` key in `package.json`.
+The settings are few on purpose. A file with this is enough, or none at all:
 
 ```json
-// .prettierrc.json
-{
-  "singleQuote": true,
-  "semi": true,
-  "printWidth": 100,
-  "tabWidth": 2,
-  "trailingComma": "all",
-  "arrowParens": "always"
-}
+{ "singleQuote": true, "printWidth": 100 }
 ```
 
-Effect, immediately visible:
+It must be a file in the project (`.prettierrc.json`), and not a setting in your editor. Otherwise it's only true for you. Prettier also respects an [`.editorconfig`](https://editorconfig.org), which other editors and languages understand too.
 
-```console
-$ prettier ugly.js          # with singleQuote + printWidth 100
-const long =
-  'a very long string that goes past the eighty character print width limit for sure yes';
-```
-
-Double quotes became single, and the wrap point moved because the limit is now 100.
-
-### The options worth setting
-
-| Option | Default | Notes |
+| `--check` says | Exit code | |
 |---|---|---|
-| `printWidth` | `80` | line length; 100 is common on wide monitors |
-| `tabWidth` | `2` | spaces per indent |
-| `useTabs` | `false` | set `true` for tab-indented teams |
-| `semi` | `true` | `false` for semicolon-free style |
-| `singleQuote` | `false` | `true` → `'x'`, but **JSX still uses double quotes** |
-| `trailingComma` | `"all"` | since v3.0; `"none"` if you hate the noise |
-| `arrowParens` | `"always"` | `(x) => x` vs `x => x` |
-| `endOfLine` | `"lf"` | set explicitly on Windows teams to end CRLF churn |
-| `bracketSpacing` | `true` | `{ a }` vs `{a}` |
+| `All matched files use Prettier code style!` | 0 | |
+| `[warn] ugly.js` | 1 | run `--write` |
+| `[error] broken.js: SyntaxError` | 2 | your code is broken, not its formatting |
 
-Everything else is intentionally missing: Prettier has no `maxStatementsPerLine`,
-no `alignVarDeclarations`, no `blankLinesAroundFunction`. The short list *is* the
-contract — adopt whatever it produces and stop thinking about it.
+And a `.prettierignore` for files that aren't written by people: `dist/`, `coverage/`.
 
-### Per-file overrides
+## 3. It shows you hidden mistakes
 
-```json
-{
-  "singleQuote": true,
-  "overrides": [
-    { "files": "*.json", "options": { "printWidth": 200 } },
-    { "files": ["*.md", "*.mdx"], "options": { "proseWrap": "always" } }
-  ]
-}
-```
-
-### Command line, for one-offs
-
-```bash
-prettier --single-quote --no-semi --write src/
-prettier --use-tabs --print-width 120 --write src/
-prettier --check src/ --log-level warn      # quieter CI output
-```
-
-## 5. Ignoring files
-
-Prettier **ignores `node_modules` and VCS directories by default** — verified with
-`prettier --check .` in a project with a large `node_modules`: not one entry from it
-appeared. Everything else is fair game, including `dist/`, lockfiles, and generated
-code.
-
-```ini
-# .prettierignore
-dist/
-build/
-coverage/
-package-lock.json
-*.min.js
-```
-
-Verified: with `dist/` listed, `prettier --check .` stops reporting
-`dist/bundle.js`.
-
-Custom ignore file:
-
-```bash
-prettier --check . --ignore-path .gitignore    # reuse git's ignore rules
-```
-
-### Skipping a single block or file
+Many people write JavaScript without semicolons. That works, except when a line begins with `[` or `(`:
 
 ```js
-/** @format */
-// the pragma above opts this FILE in when the rest is excluded
+const total = 5
+[1, 2].forEach((n) => console.log(n))
 ```
+
+This looks like two lines. Prettier turns it into:
 
 ```js
-const matrix = [
-  [1, 0, 0],
-  [0, 1, 0],
-  [0, 0, 1],
-];                       // Prettier keeps this, it's already canonical
-
-// prettier-ignore
-const grid = {
-  a:   1,
-  b:   2,
-};
+const total = (5)[(1, 2)].forEach((n) => console.log(n));
 ```
 
-`// prettier-ignore` applies to the **next** node. For whole files there's a
-pragma-based skip (verified):
+Now you see what JavaScript **really** understands: one line! And it fails with `Cannot read properties of undefined (reading 'forEach')`. If Prettier does something strange to your code, don't be annoyed. Look closer.
+
+## 4. An existing project: do it in one go
+
+The first `--write` in an old project changes hundreds of files. Some rules for that day:
+
+1. **One commit with only the formatting.** Never mixed with real changes, because nobody could find those in there.
+2. On a quiet day. Every open branch will have [conflicts](../17-git-and-github/).
+3. Afterwards, `git blame` says that **you** wrote every line. You can prevent that:
 
 ```console
-$ prettier --check pragma.js
-[warn] pragma.js
-
-$ prettier --check --check-ignore-pragma pragma.js
-Checking formatting...
-All matched files use Prettier code style!
+$ git rev-parse HEAD >> .git-blame-ignore-revs
+$ git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
-(`--check-ignore-pragma` makes Prettier honour `@noformat` / `@noprettier` in the
-file's first docblock.)
+I tried it in a small repository. Before, both lines belonged to the commit "format everything". Afterwards, Git showed the original one again. GitHub reads this file by itself, if it has exactly this name.
 
-## 6. Languages it formats
+## 5. Automatically before each commit (For later)
 
-JavaScript, TypeScript, JSX/TSX, JSON, CSS/SCSS/Less, HTML, Vue, Angular, Markdown,
-YAML, GraphQL, and more. Which parser is used for a path is discoverable:
-
-```console
-$ prettier --file-info src/math.js
-{ "ignored": false, "inferredParser": "babel" }
-```
-
-`--file-info` is also the fastest way to answer "why is this file being
-skipped?" — if `"ignored": true`, you're looking at ignore rules, not a bug.
-
-## 7. Editor integration (where it earns its keep)
-
-The command line matters for CI; the *value* is format-on-save:
-
-- VS Code: install the Prettier extension, then
-
-  ```json
-  {
-    "editor.defaultFormatter": "esbenp.prettier-vscode",
-    "editor.formatOnSave": true
-  }
-  ```
-
-- Other editors have equivalents. The important part: **the editor must use the
-  project's Prettier version**, or two people produce different output from the
-  same config.
-
-Add it to a pre-commit hook so nothing unformatted reaches CI:
+Git can run a program before a commit, and refuse if it fails. Nothing to install:
 
 ```bash
-npx husky init
-echo 'npx lint-staged' > .husky/pre-commit
+#!/bin/sh
+# .githooks/pre-commit   (chmod +x)
+npm run check
 ```
 
-```json
-{
-  "lint-staged": {
-    "*.{js,json,md}": "prettier --write",
-    "*.js": "eslint --fix"
-  }
-}
+```console
+$ git config core.hooksPath .githooks
 ```
 
-Format first, then lint — ESLint's fixes assume already-formatted input.
+Everybody has to run that last line once. (The packages `husky` and `lint-staged` do it automatically, and only look at the changed files. That's faster in large projects.)
 
-## 8. Prettier vs ESLint
+A hook is a **convenience**, and not a protection. `git commit --no-verify` skips it. What counts is the check on GitHub. And keep it below a few seconds, or people will do exactly that.
 
-| | Prettier | ESLint |
+## 6. In other languages
+
+| Language | Tool | |
 |---|---|---|
-| Question | does it *look* consistent? | is it *correct*? |
-| Rebuilds the file | yes, from the AST | no, patches spans |
-| Rules | ~15 options | thousands |
-| Fixes | everything it touches | only rules marked fixable |
-| Semantic changes | **never** | yes (`==` → `===`, unused vars) |
-| Speed | very fast | slower (rule graph) |
-| Typical command | `prettier --write .` | `eslint . --fix` |
+| Go | `gofmt -w .` | built in, no settings. `gofmt -l .` lists files that aren't tidy |
+| Python | `ruff format` | hardly any settings. `--diff` shows what it would do |
+| Java | google-java-format, Spotless | |
+| C# | `dotnet format` | built in, follows `.editorconfig` |
 
-The conflict: ESLint's older stylistic rules (`quotes`, `semi`, `indent`,
-`comma-dangle`) disagree with Prettier's output. Verified — ESLint configured for
-double quotes over Prettier's single quotes:
+Prettier itself also takes care of JSON, YAML, CSS, HTML and Markdown.
 
-```console
-$ eslint --config conflict.config.mjs ugly.js
-  6:3   error  Strings must use doublequote  quotes
-  8:21  error  Strings must use doublequote  quotes
-```
+## Things people get wrong
 
-Fix it once, at the end of the flat config:
+| Mistake | Better |
+|---|---|
+| Prettier in the editor, but no `--check` on GitHub | then it's only a wish |
+| ESLint rules for spaces and quotes | they argue with Prettier. Leave them out. ESLint's `recommended` has none |
+| A long discussion about settings | take the defaults. That was the idea |
+| Files with different line endings (Windows) | a file `.gitattributes` with `* text=auto` |
 
-```js
-import prettier from 'eslint-config-prettier';
-
-export default [
-  js.configs.recommended,
-  { rules: { /* ...your rules... */ } },
-  prettier,        // must be LAST — it only turns rules off
-];
-```
-
-```console
-$ eslint --config conflict.config.mjs ugly.js
-$ echo $?
-0
-```
-
-Three rules of the arrangement:
-
-1. **Prettier owns formatting**; ESLint owns correctness.
-2. **`eslint-config-prettier` goes last** in the array.
-3. **Run Prettier before ESLint** in hooks and scripts.
-
-## 9. Pitfalls
-
-- **"Prettier reformatted my whole repo in one commit"** → format the codebase in
-  its own commit, add `git blame`-ignore
-  (`.git-blame-ignore-revs`), and only then start enforcing `--check`.
-- **`--check` in CI before the codebase is formatted** → either format everything
-  once, or enforce only on changed files.
-- **ESLint `--fix` and Prettier fighting** → no `eslint-config-prettier`.
-- **Different output on different machines** → different Prettier versions, or
-  `endOfLine` unset on Windows. Pin the devDependency and set `endOfLine: "lf"`.
-- **Exit code 2 treated as a lint failure** → it means a parse error; look at the
-  file, not the config.
-- **Prettier configured to format `dist/`** → add `.prettierignore`.
-- **Expecting Prettier to fix bugs** → it will happily format broken logic
-  beautifully.
-- **Arguing about options** → pick defaults, move on. This is the entire premise.
-
-## 10. Cheat sheet
-
-```bash
-npm i -D prettier
-
-prettier --write .              # format everything
-prettier --check .              # verify (CI)
-prettier file.js                # print result to stdout
-prettier --find-config-path x   # which config applies?
-prettier --file-info x          # parser + ignored?
-prettier --check . --log-level warn
-prettier --cache --write .      # only changed files
-prettier --check . --ignore-path .gitignore
-
-# exit codes: 0 clean · 1 unformatted · 2 error
-```
-
-```json
-// .prettierrc.json — the common team setup
-{ "singleQuote": true, "printWidth": 100, "trailingComma": "all", "endOfLine": "lf" }
-```
+## Cheat sheet
 
 ```
-prettier  → formatting            → prettier --write
-eslint    → correctness           → eslint --fix
-eslint-config-prettier → last in the flat config, turns conflicts off
+npx prettier --write .        change
+npx prettier --check .        only look: 0 fine, 1 untidy, 2 broken code
+.prettierrc.json              few settings, in the project
+"format on save"              in your editor
+.git-blame-ignore-revs        for the big first commit
+core.hooksPath                checks before each commit. Can be skipped!
 ```
+
+## Practice
+
+Your colleague's pull request has 40 changed files, but only one real change. What happened, and what do you suggest?
+
+<details>
+<summary>Answer</summary>
+
+Their editor formats with other settings, or with another version of Prettier. Suggest three things: the settings and the exact version belong to the project, `prettier --check` belongs to the checks on GitHub, and the formatting of the 39 other files goes into its own pull request. Until then, `?w=1` at the end of the address on GitHub hides changes that are only spaces.
+
+</details>
+
+---
+
+[← 03. ESLint](./03-eslint.md) · [09 index](./README.md) · **Next topic:** [10. Routing](../../Express/10-routing/) →

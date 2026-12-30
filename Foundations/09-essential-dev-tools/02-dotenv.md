@@ -1,383 +1,199 @@
 # dotenv (`.env` files for secrets)
 
-Your app needs a database URL, an API key, a port. Hardcoding them means the same
-build can't run in dev and production; committing them means the key is in git
-history forever.
+> On your computer, the database is at `localhost`. In production it's somewhere else, with a real password. The code is the same. So where does the difference live?
 
-`.env` is the convention that splits them out:
+> **Verification:** the `.env` lines were read with Node.js 26.15, dotenv 18.0.10 and Docker 28.5. [`config`](./examples/) was run in Node.js, Python and Go.
 
-```ini
-# .env  — never committed
-PORT=3000
-DATABASE_URL=postgres://user:pass@localhost:5432/app
-API_KEY="sk-live-abc123"
-```
-
-```ini
-# .env.example — committed, with the keys but no real values
-PORT=3000
-DATABASE_URL=postgres://user:pass@localhost:5432/app
-API_KEY=
-```
-
-> Verified on **dotenv 18.0.9** and **Node v22.22.3**. Both parsers were tested
-> against the same hostile `.env`.
-
-## 1. Two ways to load it
-
-### Option A — Node built-in (no dependency)
-
-```bash
-node --env-file=.env src/index.js
-node --env-file=.env --env-file=.env.local src/index.js
-node --env-file-if-exists=.env src/index.js
-```
-
-Since Node 20.6 this is in core. Values land in `process.env` before your module
-runs, so code doesn't even need to know a file exists.
-
-### Option B — the `dotenv` package
-
-```bash
-npm install dotenv
-```
+## 1. Settings don't belong into the code
 
 ```js
-// must run before anything reads process.env
-require('dotenv').config();
+const db = connect('postgres://admin:hunter2@db.example.com/shop');    // ❌
 ```
 
-or, without touching code:
+Three things are wrong with this line. Everybody who can read the code knows the password. You can't use another database for testing. And if you delete the line, it's **still in the Git history**.
 
-```bash
-node -r dotenv/config src/index.js
-```
-
-Verified: `PORT=1234 node -r dotenv/config app.js` → the app sees `1234`, not the
-file's value.
-
-**Which one?** If your only need is "load `.env` at startup", use the built-in —
-zero dependencies, one flag, and it behaves the same. Reach for `dotenv` when you
-need:
-
-- per-path loading (`config({ path: '.env.test' })`),
-- `override: true`,
-- programmatic access to the parsed object,
-- tooling that expects it (`dotenv-cli`, test runners, bundlers).
-
-## 2. Precedence is the whole point
-
-Real environment variables beat file values. This is not arbitrary — it's what
-makes the same code work in a container:
+Instead, the program asks its surroundings:
 
 ```js
-process.env.PORT = '9999';                  // simulate what the shell set
-require('dotenv').config({ quiet: true });
-console.log(process.env.PORT);
+const db = connect(process.env.DATABASE_URL);                          // ✅
+```
+
+In production, the platform sets this value. On your own computer, it would be annoying to type it every time. So you write it into a file called `.env`:
+
+```bash
+# .env   stays on your computer, never in Git
+PORT=3000
+DATABASE_URL=postgres://user:password@localhost:5432/shop
+```
+
+```mermaid
+flowchart LR
+  e[".env<br/>only on your computer"] --> p["process.env"]
+  o["Docker, Kubernetes,<br/>your hosting company"] --> p
+  p --> c["config.js<br/>checks everything"] --> a["your app"]
+```
+
+## 2. Loading it
+
+Node can do it alone:
+
+```console
+$ node --env-file=.env app.js
+```
+
+In older projects you'll see a package that does the same:
+
+```js
+import 'dotenv/config';          // must be the FIRST import
+```
+
+Why the first? Because all imports run **before** the rest of your file. This looks right, but it isn't:
+
+```js
+import dotenv from 'dotenv';
+import './database.js';          // already reads process.env …
+dotenv.config();                 // … and this comes too late
 ```
 
 ```console
-no override  -> PORT = 9999
-override:true-> PORT = 3000
+$ node wrong.mjs
+PORT is undefined
 ```
 
-So:
+`--env-file` doesn't have this problem. The values are there before the first line of your code runs.
 
-```
-shell / Docker / systemd / CI  ──wins over──▶  .env file
-```
+**If a value is set in both places, the real environment wins**, and not the file. I tried `PORT=9999 node --env-file=.env …` and got 9999. That's what you want: a forgotten `.env` file can't change anything in production.
 
-`override: true` inverts that. Use it almost never — it means a developer's `.env`
-silently beats the value your orchestrator injected.
+## 3. What a `.env` file understands
 
-```js
-require('dotenv').config({ override: true });   // ⚠️ only for local tooling
-```
+I gave both (Node and dotenv) the same tricky file. They agreed on every line:
 
-## 3. What the format actually supports
-
-Both parsers were run against this file:
-
-```ini
-# full-line comment
-PORT=3000
-DATABASE_URL=postgres://user:pass@localhost:5432/app
-API_KEY="secret with spaces"
-SINGLE='single quoted'
-INLINE=value # trailing comment
-export EXPORTED=yes
-MULTILINE="line one
-line two"
-ESCAPES="tab:\there newline:\nhere"
-EXPAND=${PORT}/api
-DOLLAR_LITERAL=\$HOME
-EMPTY=
-NUMBER=42
-BOOL=false
-```
-
-Results (identical for `dotenv` and `node --env-file`):
-
-| Line | Result | Note |
+| In the file | What you get | |
 |---|---|---|
-| `# comment` | ignored | |
-| `PORT=3000` | `"3000"` | **always a string** |
-| `API_KEY="secret with spaces"` | `secret with spaces` | quotes stripped |
-| `SINGLE='single quoted'` | `single quoted` | single quotes also stripped |
-| `INLINE=value # trailing comment` | `value` | inline comment stripped (**only after a space**) |
-| `export EXPORTED=yes` | `yes` | `export` prefix tolerated |
-| multi-line quoted value | `line one\nline two` | real newline |
-| `ESCAPES="tab:\there newline:\nhere"` | `tab:\there` + newline + `here` | **`\n` is converted, `\t` is not** |
-| `EXPAND=${PORT}/api` | `${PORT}/api` | **no variable expansion** |
-| `DOLLAR_LITERAL=\$HOME` | `\$HOME` | backslash kept literally |
-| `EMPTY=` | `""` | empty string, not `undefined` |
-| `NUMBER=42` | `"42"` | **still a string** |
-| `BOOL=false` | `"false"` | truthy! |
+| `PASS=abc#def` | `abc` | ⚠️ **everything after `#` is gone** |
+| `PASS="abc #def"` | `abc #def` | quotes help |
+| `BOOL=false` | `"false"` | text, not `false`! |
+| `PORT=3000` | `"3000"` | text, too |
+| `EMPTY=` | `""` | empty text, not `undefined` |
+| `URL=${HOST}/api` | `${HOST}/api` | nothing is filled in |
+| `KEY = hello` | `hello` | spaces are fine |
+| `"a\nb"` / `'a\nb'` | a new line / the characters `\n` | double and single quotes differ |
 
-Three of those bite regularly:
+The first row costs people hours. Password generators love `#`. The app starts, and then the database says "wrong password", although it's written correctly in the file. **Put passwords in quotes.**
 
-**Everything is a string.** `process.env.PORT` is `"3000"`, so
-`if (process.env.DEBUG)` is **true** for `DEBUG=false`. Coerce explicitly:
-
-```js
-const port = Number(process.env.PORT ?? 3000);
-const debug = process.env.DEBUG === 'true';
-```
-
-**No expansion.** `DATABASE_URL=postgres://${HOST}/app` stays literal. Use
-`dotenv-expand`, or just write the value out.
-
-**`\t` isn't a tab.** Only `\n` gets interpreted. Verified in both parsers:
-`"tab:\\there newline:\nhere"`.
-
-Also: the format is `KEY=value`, one per line, no spaces around `=` (spaces *are*
-trimmed around the value, but `KEY = value` is not guaranteed — write it tight), and
-`#` needs whitespace before it to count as a comment.
-
-## 4. Loading order and multiple files
-
-`node --env-file` accepts the flag more than once, and **the last one wins**:
+And now the mean part. Docker reads `.env` files as well, **with other rules**:
 
 ```console
-$ printf 'PORT=7777\nSECOND=from-local\n' > .env.local
-$ node --env-file=.env --env-file=.env.local -e 'console.log(process.env.PORT, process.env.SECOND)'
-7777 from-local
+$ cat d.env
+QUOTED="hello"
+PLAIN=hello
+$ docker run --rm --env-file d.env node:26-alpine sh -c 'echo $QUOTED $PLAIN'
+"hello" hello
 ```
 
-With `dotenv` you'd do it in code:
+With `docker run --env-file`, the quotes become a **part of the value**. It works on your computer, and in the container the password has two characters too many. The safest solution: only use letters and numbers in passwords that you generate (`openssl rand -hex 32`). Then no quotes are needed anywhere.
+
+## 4. Check everything at the start
 
 ```js
-require('dotenv').config({ path: ['.env.local', '.env'], quiet: true });  // dotenv 16.4+
+if (process.env.DEBUG) { … }          // ❌ "false" is a text, so this is true
 ```
 
-The layering convention that works at scale:
+And if `DATABASE_URL` is missing, your app starts happily and only breaks at the first order. So read all settings in **one** file, check them, and refuse to start if something's wrong:
 
+```console
+$ PORT=30000000 DEBUG=yes SESSION_SECRET=abc node config.mjs
+The settings are wrong:
+- PORT must be a whole number from 1 to 65535, not "30000000"
+- DEBUG must be true or false, not "yes"
+- DATABASE_URL is missing
+- SESSION_SECRET is too short (at least 32)
 ```
-.env                 committed? NO   — real local values
-.env.local           NO              — personal overrides
-.env.test            YES (or generated) — deterministic test values
-.env.example         YES             — keys only, no values
+
+Notice that it reports **all** problems, and not only the first. Otherwise you'd repair one, deploy, wait five minutes, and see the next.
+
+The heart of it in [`config.mjs`](./examples/config.mjs):
+
+```js
+const config = {
+  port: number('PORT', 3000, 1, 65535),
+  debug: yesNo('DEBUG', false),
+  databaseUrl: text('DATABASE_URL'),
+  sessionSecret: text('SESSION_SECRET', 32),
+};
+if (problems.length > 0) throw new Error(`The settings are wrong:\n- ${problems.join('\n- ')}`);
 ```
 
-`.env*.local` and `.env` in `.gitignore`, `.env.example` committed:
+The rest of your code imports `config` and never touches `process.env`. The same program is there in [Python](./examples/config.py) and [Go](./examples/config.go), with the same output.
 
-```gitignore
-.env
-.env.*.local
+| Language | Ready-made for this |
+|---|---|
+| Node.js | `zod`, `envalid` |
+| Python | `pydantic-settings` |
+| Go | `caarlos0/env` |
+| Java | Spring's `@ConfigurationProperties` with `@Validated` |
+| C# | `AddOptions<…>().ValidateOnStart()` |
+
+## 5. `.gitignore`, before you do anything else
+
+```bash
+# .gitignore
+.env*
 !.env.example
 ```
 
-## 5. Failing loudly
+The second line makes an exception: [`.env.example`](./examples/.env.example) **does** go into Git. It has the names of all settings, with empty or harmless values. A new colleague copies it and knows what's needed.
 
-Silent success is the dangerous outcome — the app boots with `DATABASE_URL`
-undefined and fails later, in a place that doesn't mention env vars.
+### Oh no, I've already pushed it
 
-```js
-require('dotenv').config({ quiet: true });
+1. **Change the password or key. Now, before anything else.** Programs search GitHub for new keys all the time, and find them within minutes.
+2. Then remove the file: `git rm --cached .env`, and commit.
+3. It's still in the history. Cleaning that up is [possible](../17-git-and-github/), but it doesn't replace step 1. Somebody may have a copy already.
 
-const required = ['DATABASE_URL', 'SESSION_SECRET', 'PORT'];
-const missing = required.filter((k) => !process.env[k]);
-if (missing.length) {
-  console.error(`Missing required env vars: ${missing.join(', ')}`);
-  process.exit(1);
-}
-```
+## 6. Where do secrets live in production? (For later)
 
-Better still, validate types and shapes once, at startup, in one module:
+| | How |
+|---|---|
+| Hosting platforms (Render, Fly, Heroku …) | a page "Environment variables", or a command |
+| Kubernetes | [Secrets](../../Operations/30-cloud-and-kubernetes/) |
+| Larger companies | AWS Secrets Manager, HashiCorp Vault. They also change passwords regularly, and record who has read them |
 
-```js
-// src/config.js — the only file allowed to touch process.env
-function need(name) {
-  const v = process.env[name];
-  if (v === undefined || v === '') throw new Error(`Missing env var: ${name}`);
-  return v;
-}
+Environment variables are a good start, but they aren't a safe. Every program that you start gets a copy, and an error report that includes "all settings" sends them away. [Topic 20](../../Security/20-api-security/05-secrets-and-dependencies.md) goes deeper.
 
-export const config = {
-  port: Number(need('PORT')),
-  databaseUrl: need('DATABASE_URL'),
-  isProd: process.env.NODE_ENV === 'production',
-};
-```
+## Things people get wrong
 
-Everything else imports `config`. That gives you one place to look, one place to
-mock in tests, and a startup failure that names the variable.
+| Mistake | Better |
+|---|---|
+| `PORT=abc` → `Number('abc')` → `NaN` | check it at the start |
+| One `.env.production` in Git | the platform keeps it, not Git |
+| `console.log(process.env)` for debugging | now all passwords are in the log |
+| `.env` copied into the Docker image | `.dockerignore`. Everybody with the image can read it |
+| Secrets in code for the browser | everything there is public, even if it came from a `.env` file |
 
-Note: `dotenv` does **not** throw when the file is missing — it reports it:
-
-```js
-const result = require('dotenv').config({ path: '.env.nope', quiet: true });
-result.error.code;   // 'ENOENT'
-result.parsed;       // {}
-```
-
-Node's `--env-file` is the opposite — it hard-fails, exit code **9**:
-
-```console
-$ node --env-file=.env.nope -e '0'
-node: .env.nope: not found
-$ echo $?
-9
-```
-
-That strictness is usually what you want in production. `--env-file-if-exists`
-exists for the cases where it isn't:
-
-```console
-$ node --env-file-if-exists=.env.nope -e 'console.log("ok")'
-.env.nope not found. Continuing without it.
-ok
-```
-
-## 6. Secrets discipline
-
-`.env` is a **local convenience**, not a secret store:
-
-- `.env` is plaintext on disk, readable by anything running as your user, and
-  trivially leaked by a `docker commit`, a screenshot, or `tar czf`.
-- `git add -A` in a repo with a missing `.gitignore` entry is how keys end up on
-  GitHub. Enable secret scanning; treat any committed key as compromised and rotate
-  it.
-- In production, prefer the platform's injection: Docker `--env-file` /
-  `environment:`, Kubernetes Secrets, systemd `EnvironmentFile=`, or a secrets
-  manager (Vault, AWS Secrets Manager, SOPS).
-
-A pragmatic split that keeps `dotenv` useful everywhere:
-
-```js
-// dev/test: read .env ; production: variables already exist
-if (process.env.NODE_ENV !== 'production') {
-  require('dotenv').config({ quiet: true });
-}
-```
-
-Or use the equivalent flag form:
-
-```json
-{
-  "scripts": {
-    "dev": "node --watch --env-file=.env src/index.js",
-    "start": "node src/index.js"
-  }
-}
-```
-
-`start` has no `--env-file`: in production the values come from the environment,
-and a stray `.env` in the image can't override them (they'd be overridden only with
-`override: true` anyway, but not pointing at a file is stronger).
-
-## 7. The `quiet` option and the banner
-
-dotenv 17+ prints a startup line so people know it ran:
-
-```console
-$ node app.js
-◇ injected env (14) from .env
-```
-
-That's informational, but it pollutes test output. Suppress it:
-
-```js
-require('dotenv').config({ quiet: true });
-```
-
-`config()` also returns the result, which is handy for debugging:
-
-```js
-{ parsed: { PORT: '3000', ... }, error: undefined }
-```
-
-## 8. Interaction with other tools
-
-**Preload for one-off commands** — no code change:
-
-```bash
-node -r dotenv/config scripts/migrate.js
-# or
-node --env-file=.env scripts/migrate.js
-```
-
-**Test runners** — set values in the runner config, not in `.env`, so tests are
-deterministic and CI doesn't need a file:
-
-```json
-{ "scripts": { "test": "node --test" } }
-```
-
-with `process.env.NODE_ENV = 'test'` at the top of a setup file, or use Node 20+'s
-`--test` env handling.
-
-**Subprocesses** inherit `process.env` automatically, so a `npm run build` spawned
-from your app sees the same values.
-
-**`cross-env`** is for the opposite problem (setting vars portably in scripts on
-Windows); with `.env` files you usually don't need it:
-
-```json
-"dev": "node --watch --env-file=.env src/index.js"
-```
-
-## 9. Pitfalls
-
-- **`dotenv.config()` after the import that reads it** — ESM imports hoist, so
-  `import` runs *before* your `config()` call. Put it in a separate module imported
-  first, or use `--env-file` / `-r dotenv/config`.
-- **`if (process.env.DEBUG)`** — `"false"` is truthy. Compare strings.
-- **Expecting `\t`, `$VAR` expansion, or `KEY = value`** — none of the three work
-  the same way as in a shell.
-- **Committing `.env`** — add it to `.gitignore` *before* creating it.
-- **Relying on `override` in prod** — your orchestrator's values must win.
-- **Different parsing between `dotenv` and `node --env-file`** — there are edge
-  cases at the margins (dotenv's `config()` returns a parsed object with its own
-  quirks), so don't mix the two in one project.
-- **Secrets in `.env.example`** — it's committed; leave values blank.
-
-## 10. Cheat sheet
-
-```bash
-# built-in
-node --env-file=.env app.js
-node --env-file=.env --env-file=.env.local app.js     # later wins
-node --env-file-if-exists=.env app.js
-# missing file with --env-file → exit 9
-
-# dotenv
-npm i dotenv
-node -r dotenv/config app.js
-require('dotenv').config();
-require('dotenv').config({ path: '.env.test' });
-require('dotenv').config({ override: true });   # ⚠️ rare
-require('dotenv').config({ quiet: true });      # silence the banner
-
-# convention
-.env            # gitignored, real values
-.env.local      # gitignored, personal
-.env.example    # COMMITTED, keys only
-```
+## Cheat sheet
 
 ```
-precedence:  shell env  >  .env        (override:true flips it)
-types:       everything is a string; NUMBER, BOOL included
-supported:   # comments, export, quotes, multi-line, \n
-NOT supported: ${VAR} expansion, \t, native numbers/booleans
+node --env-file=.env app.js        no package needed
+real environment beats the file
+everything is text                 "false" is true, "3000" is not a number
+PASS="with#hash"                   quotes, or everything after # is lost
+docker --env-file                  keeps the quotes! use only letters and digits
+check all at the start             report all problems together
+.env*  and  !.env.example          in .gitignore, first thing
+pushed by accident?                change the key first, clean up afterwards
 ```
+
+## Practice
+
+Locally, everything works. In production: `password authentication failed`. The `.env` has `DB_PASSWORD="S3cret#2026"`, and your colleague started the container with `--env-file .env`. What's going on?
+
+<details>
+<summary>Answer</summary>
+
+Node removes the quotes, but Docker doesn't. So in the container, the password is `"S3cret#2026"`, including the two quotes. Without quotes, Docker would be right, but on your computer Node would cut it off at `#`. A new password without special characters works in both.
+
+</details>
+
+---
+
+[← 01. nodemon](./01-nodemon.md) · [09 index](./README.md) · **Next:** [03. ESLint](./03-eslint.md) →

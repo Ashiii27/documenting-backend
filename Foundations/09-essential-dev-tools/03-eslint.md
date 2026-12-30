@@ -1,366 +1,183 @@
 # ESLint (code quality)
 
-ESLint answers: *"is this code correct and consistent?"* It parses your source into
-an AST and runs **rules** against it — catching unused variables, `==` where `===`
-was meant, unreachable code, forgotten `await`, and project-specific conventions
-like "never import from `../`".
+> `return ordr`. A missing letter. Node doesn't notice until a customer reaches exactly this line, on Friday evening. A linter notices while you're typing.
 
-It's not a formatter (that's Prettier) and it's not a type checker (that's
-TypeScript / `tsc --checkJs`). It catches the mistakes that a compiler would
-happily accept because they're syntactically fine.
+> **Verification:** all outputs come from ESLint 10.17, typescript-eslint 8.79, Ruff 0.17.8 and Go 1.27.
 
-> Verified on **ESLint 10.14.0** with `@eslint/js` 10.0.1 and `globals` 17.14.0,
-> Node v22.22.3.
+**New to this?** Read sections 1 to 3.
 
-## 1. The single most important thing: flat config, not `.eslintrc`
+## 1. What a linter does
 
-ESLint 9 made `eslint.config.*` the default; **ESLint 10 removed the old format
-entirely.** Every `.eslintrc` tutorial you find is for v8. Verified — a project with
-only `.eslintrc.json`:
+It **reads** your code without running it, and looks for things that are probably a mistake. Here's a file with some problems. How many can you find?
 
-```console
-$ eslint bad.js
+```js
+import { readFile } from 'node:fs/promises'
 
-Oops! Something went wrong! :(
+const cache = {}
 
-ESLint: 10.14.0
+export async function findOrder(id, user) {
+  if (id = null) {
+    return
+  }
+  const order = await load(id)
+  if (user.role == 'admin') return order
+  return ordr
+}
 
-ESLint couldn't find an eslint.config.* file.
-
-From ESLint v9.0.0, the default configuration file is now eslint.config.*.
-If you are using a .eslintrc.* file, please follow the migration guide
-to update your configuration file to the new format:
-
-https://eslint.org/docs/latest/use/configure/migration-guide
+export function done(id) {
+  saveLog(`done ${id}`)
+  return true
+  console.log('finished')
+}
 ```
 
-Exit code **2**. The old escape hatch is gone too — `ESLINT_USE_FLAT_CONFIG=false`
-gives the same error on v10.
+```console
+$ npx eslint src/order.js
+   3:7   error  'cache' is assigned a value but never used                       no-unused-vars
+   6:7   error  Expected a conditional expression and instead saw an assignment  no-cond-assign
+  13:17  error  Expected '===' and instead saw '=='                              eqeqeq
+  14:10  error  'ordr' is not defined                                            no-undef
+  28:3   error  Unreachable code                                                 no-unreachable
 
-Recognised filenames: `eslint.config.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`.
+✖ 6 problems (6 errors, 0 warnings)
+```
 
-## 2. Install and a minimal working config
+(I've left out some lines of the file and the sixth message, which is about the same `if`. The line numbers belong to the complete file.)
 
-```bash
-npm install -D eslint @eslint/js globals
+`if (id = null)` with one `=` is the worst of them. It **sets** `id` to `null`, for everybody, always. It's valid JavaScript, so nobody complains. Except ESLint.
+
+Each line has the place, the message, and the **name of the rule**. Search for this name if you don't understand the message.
+
+## 2. Setting it up
+
+```console
+$ npm install --save-dev eslint @eslint/js globals
 ```
 
 ```js
-// eslint.config.mjs
+// eslint.config.js
 import js from '@eslint/js';
 import globals from 'globals';
+import { defineConfig, globalIgnores } from 'eslint/config';
 
-export default [
+export default defineConfig([
+  globalIgnores(['dist/', 'coverage/']),
   js.configs.recommended,
   {
-    files: ['**/*.js'],
-    languageOptions: {
-      ecmaVersion: 2024,
-      sourceType: 'commonjs',
-      globals: { ...globals.node },
-    },
-    rules: {
-      'no-unused-vars': 'warn',
-      eqeqeq: 'error',
-      'no-console': 'off',
-    },
+    languageOptions: { globals: globals.node },           // process, Buffer and so on exist
+    rules: { eqeqeq: ['error', 'always', { null: 'ignore' }] },
   },
-];
+]);
 ```
 
-That's the whole configuration language: **an array of objects**. Each object is
-merged left-to-right; later entries win. There is no `extends`, no `env`, no
-`.eslintignore`.
+Then `npx eslint .`, and an extension for your editor, so that you see it in red while typing.
 
-Why each piece exists:
+**If you find instructions with `.eslintrc.json`: they're old.** Since version 9 the file is called `eslint.config.js`, and version 10 doesn't read the old one at all. Many articles haven't been changed.
 
-| Piece | Why you need it |
+Start with `recommended` and nothing else. It only has rules that find real mistakes. If you switch on 200 rules, people will learn to ignore them.
+
+## 3. It must be able to say no
+
+A linter that nobody listens to is useless. Programs report success with a number, the [exit code](../02-terminal-command-line-basics/): 0 is fine, everything else isn't. GitHub looks at this number.
+
+| Situation | Exit code |
 |---|---|
-| `js.configs.recommended` | the ~60 rules the core team considers always-on |
-| `languageOptions.globals` | without `globals.node`, `process` and `console` are `no-undef` errors |
-| `files` | which files this block applies to |
-| `sourceType` | `commonjs` for `require`, `module` for `import`/`export` |
-| `rules` | your opinions; `off`/`warn`/`error` (or `0`/`1`/`2`) |
+| nothing found | 0 |
+| only **warnings** | **0** |
+| only warnings, with `--max-warnings 0` | 1 |
+| errors | 1 |
+| ESLint itself has a problem (settings) | 2 |
 
-Writing it by hand is 15 lines and you understand every one. The official
-generator (`@eslint/create-config`, run via `npm init @eslint/config`) asks
-questions and covers React/TypeScript/Vue if you'd rather not.
+So warnings stop nobody. In a few months you have 400 of them, and don't see the new one that matters. My advice: **`error` or `off`**, and nothing in between.
 
-## 3. What the output means
+## 4. The mistake that it doesn't see (For later)
 
-Given `src/math.js`:
+Look at the example again. `done` calls `saveLog`, which is `async`. The `await` is missing. If it fails, [the whole server can end](../../JavaScript/06-async-javascript/). ESLint didn't say anything about it!
+
+It can't know. To see that `saveLog` gives you a promise, you need the **types**. TypeScript knows them, and there's an extension that asks it. It works for plain JavaScript too:
+
+```console
+$ npm install --save-dev typescript typescript-eslint
+```
 
 ```js
-var unusedVariable = 1;
+import tseslint from 'typescript-eslint';
 
-function add(a, b) {
-  if (a == b) {
-    return a + b;
-  }
-  return a + b;
-}
-
-function neverCalled() {
-  return 42;
-}
-
-module.exports = { add };
-```
-
-```console
-$ eslint src/math.js
-
-/tmp/devtools/src/math.js
-  1:5   warning  'unusedVariable' is assigned a value but never used  no-unused-vars
-  4:9   error    Expected '===' and instead saw '=='                  eqeqeq
-  10:10 warning  'neverCalled' is defined but never used              no-unused-vars
-
-✖ 3 problems (1 error, 2 warnings)
-```
-
-```
-1:5    → line 1, column 5
-error  → severity
-...    → the message
-rule   → the rule id, which is what you look up and what you configure
-```
-
-## 4. Severity and exit codes
-
-| Level | Value | Fails the run? | Use for |
-|---|---|---|---|
-| `off` | `0` | no | turning a recommended rule off for a file |
-| `warn` | `1` | **no** | migrations — real but not blocking |
-| `error` | `2` | **yes** | anything you'd block a PR over |
-
-Verified:
-
-```console
-$ eslint warnonly.js                 # one warning only
-✖ 1 problem (0 errors, 1 warning)
-$ echo $?
-0
-
-$ eslint --max-warnings 0 warnonly.js
-$ echo $?
-1
-
-$ eslint --quiet warnonly.js         # errors only, warnings hidden
-$ echo $?
-0
-```
-
-So **warnings pass CI silently** unless you add `--max-warnings 0`. For a new
-project, use `error` everywhere and skip the amber; for an existing codebase,
-`warn` lets you turn rules on without fixing 4,000 lines first, then ratchet with
-`--max-warnings N` and lower `N` over time.
-
-## 5. `--fix`: the rules that can repair themselves
-
-Some rules are mechanical. ESLint reports they're fixable:
-
-```console
-$ eslint --rule '{"prefer-const":"error"}' letme.js
-  1:5  error  'unchanged' is never reassigned. Use 'const' instead  prefer-const
-
-✖ 1 problem (1 error, 0 warnings)
-  1 error and 0 warnings potentially fixable with the `--fix` option.
-```
-
-```console
-$ eslint --fix --rule '{"prefer-const":"error"}' letme.js
-$ head -1 letme.js
-const unchanged = 0;
-```
-
-`--fix` is safe to run in a commit hook: it applies only fixes the rule marks as
-safe, and anything unfixable still fails the run. Rules like `no-unused-vars` and
-`eqeqeq` are **not** auto-fixable — deciding which branch a deleted variable was
-for is not a mechanical decision.
-
-## 6. Suppressing rules — precisely, and with a reason
-
-```js
-// eslint-disable-next-line no-unused-vars
-const unusedOne = 'allowed';
-
-const unusedTwo = 'reported'; // eslint-disable-line no-unused-vars
-
-/* eslint-disable no-unused-vars */
-const unusedThree = 'allowed';
-/* eslint-enable no-unused-vars */
-
-const unusedFour = 'reported';
-```
-
-```console
-$ eslint disable.js
-  1:7   warning  'a' is assigned a value but never used           no-unused-vars
-  2:7   warning  'b' is assigned a value but never used           no-unused-vars
-  13:7  warning  'unusedFour' is assigned a value but never used  no-unused-vars
-```
-
-All four forms work; the disabled declarations are silent. Discipline:
-
-- **Always name the rule.** A bare `// eslint-disable-next-line` hides every
-  future rule violation on that line, which is how bugs get blessed.
-- **Say why**, on the same or previous line. Flat config reports stale disables by
-  default (`linterOptions.reportUnusedDisableDirectives` defaults to `"warn"` —
-  `--print-config` shows it as `1`):
-
-  ```console
-    3:1  warning  Unused eslint-disable directive (no problems were reported from 'no-unused-vars')
-  ```
-
-  Set it to `"error"` in `linterOptions` if you want disables to be cleaned up.
-- **Block disables are a smell.** The `/* eslint-disable */ … /* enable */` pair at
-  the top of a file usually means "this file is legacy". Prefer a config-level
-  `ignores` entry so the exclusion is visible in one place.
-
-## 7. Scoping rules to files
-
-```js
-export default [
-  { ignores: ['dist/**', 'coverage/**', 'node_modules/**'] },
-  js.configs.recommended,
-  {
-    files: ['**/*.js'],
-    languageOptions: { ecmaVersion: 2024, sourceType: 'commonjs', globals: { ...globals.node } },
-  },
-  {
-    // tests get looser rules
-    files: ['**/*.test.js', 'test/**/*.js'],
-    languageOptions: { globals: { ...globals.node, ...globals.mocha } },
-    rules: { 'no-unused-expressions': 'off' },
-  },
-  {
-    // scripts may log freely
-    files: ['scripts/**/*.js'],
-    rules: { 'no-console': 'off' },
-  },
-];
-```
-
-Verified: with `{ ignores: ['dist/**', ...] }`, a file `dist/bundle.js` containing
-`var zz = 1 == 2;` produces **no** output at all — ignored files aren't parsed.
-
-Notes:
-
-- A config object with **only** `ignores` is global; an object with files *and*
-  ignores applies them locally.
-- `node_modules` is ignored by default; `dist`/`build` are **not**. Add them.
-- `.ts` files need `typescript-eslint` (a separate project) — plain ESLint can only
-  parse what its default parser understands.
-
-## 8. Scripts that fit the rest of the toolchain
-
-```json
+// one more entry in the list
 {
-  "scripts": {
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
-    "lint:strict": "eslint . --max-warnings 0"
-  }
+  files: ['src/**/*.js'],
+  plugins: { '@typescript-eslint': tseslint.plugin },
+  languageOptions: { parser: tseslint.parser, parserOptions: { projectService: true } },
+  rules: {
+    '@typescript-eslint/no-floating-promises': 'error',
+    '@typescript-eslint/no-misused-promises': 'error',
+  },
 }
 ```
 
-```bash
-npm run lint                 # what CI runs
-npm run lint:fix             # what a human runs
-```
-
-Two CI details:
-
-- `eslint .` recurses from the config's location, so run it from the project root.
-- Exit code 2 means *ESLint itself* failed (bad config, unparsable file) — distinct
-  from exit 1 (lint errors found). Don't collapse them in your pipeline.
-
-## 9. ESLint vs Prettier — the conflict you will hit
-
-ESLint historically shipped stylistic rules (`quotes`, `semi`, `indent`,
-`comma-dangle`). Prettier owns formatting. If both are enabled, they fight and
-`--fix` ping-pongs the same code forever.
-
-Verified — ESLint configured with `quotes: ['error','double']` run over a
-Prettier-formatted (single-quote) file:
+It needs a `tsconfig.json` with `"allowJs": true`. And now:
 
 ```console
-$ eslint --config conflict.config.mjs ugly.js
-
-/tmp/devtools/ugly.js
-  6:3   error  Strings must use doublequote  quotes
-  8:21  error  Strings must use doublequote  quotes
-
-✖ 2 problems (2 errors, 0 warnings)
-  2 errors and 0 warnings potentially fixable with the `--fix` option.
+  26:3  error  Promises must be awaited, end with a call to .catch, …  @typescript-eslint/no-floating-promises
 ```
 
-Append `eslint-config-prettier` to the **end** of the config array:
+For a backend, this is the most valuable rule of all. If you use TypeScript, switch it on today.
 
-```js
-import prettier from 'eslint-config-prettier';
+## 5. An old project with 3,000 errors (For later)
 
-export default [
-  js.configs.recommended,
-  { files: ['**/*.js'], rules: { quotes: ['error', 'double'] } },
-  prettier,          // last: turns off every rule that fights Prettier
-];
-```
+You can't repair everything in one week. But you can stop it from getting worse:
 
 ```console
-$ eslint --config conflict.config.mjs ugly.js
-$ echo $?
-0
+$ npx eslint --suppress-all .
+$ npx eslint .            # exit code 0
 ```
 
-It ships **off** for every stylistic rule; it doesn't add formatting. Order matters
-— anything after `prettier` in the array can re-enable a conflicting rule.
+ESLint counts all existing problems and writes them into `eslint-suppressions.json`, which you commit. From then on, only **new** ones are reported. You repair the old ones bit by bit.
 
-(The alternative, `eslint-plugin-prettier`, runs Prettier *as* an ESLint rule —
-"formatting problems appear in lint output". It's slower and duplicates the thing
-Prettier already does; `eslint-config-prettier` + a separate `prettier --check` is
-the simpler arrangement and what most projects now use.)
-
-## 10. Pitfalls
-
-- **Following a v8 tutorial** → `.eslintrc` is dead in v10; start from
-  `eslint.config.mjs`.
-- **`no-undef` on `process`/`__dirname`** → add `globals.node`.
-- **`'import' is only available in ES module scope`** → wrong `sourceType`.
-- **Linting `dist/`, `.next/`, generated files** → add `ignores`; parsing thousands
-  of build artifacts is slow and noisy.
-- **Configuring `indent`/`quotes`/`semi`** → let Prettier do it; enable
-  `eslint-config-prettier`.
-- **Warnings in CI that nobody fixed** → `--max-warnings 0`.
-- **ESLint slower than your build** → it caches with `--cache`; and keep
-  `node_modules`/build output out of the file set.
-- **Zero config, zero value** → `js.configs.recommended` catches real bugs; a
-  hand-rolled 200-rule config that nobody can explain gets disabled line by line.
-
-## 11. Cheat sheet
-
-```bash
-npm i -D eslint @eslint/js globals
-
-eslint .                       # lint the project
-eslint . --fix                 # apply safe fixes
-eslint . --max-warnings 0      # warnings fail too
-eslint . --quiet               # errors only
-eslint . --cache               # faster repeat runs
-eslint file.js -f json         # machine-readable (for editors/CI)
-eslint --print-config file.js  # resolved config for a file
-
-# exit codes
-0 = clean        1 = lint errors found        2 = ESLint/config failure
-```
+For a single exception, write down **why**:
 
 ```js
-// eslint.config.mjs — the shape to remember
-export default [
-  { ignores: ['dist/**'] },
-  js.configs.recommended,
-  { files: ['**/*.js'], languageOptions: { globals: { ...globals.node } },
-    rules: { 'no-unused-vars': 'warn', eqeqeq: 'error' } },
-  prettier,            // last
-];
+// eslint-disable-next-line no-unused-vars -- the old report still imports it
+const legacy = 1;
 ```
+
+If the exception isn't needed any more, ESLint tells you that too ("Unused eslint-disable directive").
+
+## 6. In other languages
+
+I planted similar mistakes in Python and Go:
+
+```console
+$ uvx ruff check --select E,F,B order.py
+order.py:1:8: F401 [*] `os` imported but unused
+order.py:2:25: B006 Do not use mutable data structures for parameter defaults
+order.py:4:16: F821 Undefined name `ordr`
+order.py:5:5: E722 Do not use bare `except`
+
+$ go vet main.go
+main.go:7:20: fmt.Printf format %d has arg name of wrong type string
+```
+
+`B006` is Python's most famous trap: `def find(orders, wanted=[])` uses the **same** list for every call. Ruff doesn't check it by default, so switch on the `B` rules.
+
+In Go and Java, the compiler already refuses the typo `ordr`. JavaScript and Python need a linter for that. That's why it's more important there.
+
+## 7. What a linter can't do
+
+It doesn't know whether your discount is calculated correctly. It doesn't know that everybody can see everybody's orders. That's what [tests](../../Testing/21-testing/) and [another pair of eyes](../17-git-and-github/) are for.
+
+## Cheat sheet
+
+```
+npm install -D eslint @eslint/js globals
+eslint.config.js                 the old .eslintrc is no longer read
+npx eslint . --max-warnings 0    otherwise warnings are "fine"
+npx eslint . --fix               repairs the simple ones
+exit 1 = problems   exit 2 = ESLint itself has one
+no-floating-promises             finds a missing await. Needs typescript-eslint
+--suppress-all                   for old projects: only new problems count
+```
+
+---
+
+[← 02. dotenv](./02-dotenv.md) · [09 index](./README.md) · **Next:** [04. Prettier](./04-prettier.md) →
