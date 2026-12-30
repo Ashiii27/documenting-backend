@@ -1,119 +1,70 @@
 # Routing
 
-A route is three things: **a method, a path, and a handler**.
+> A letter arrives: "DELETE, order 42". Who's responsible? Routing is the reception desk of your backend.
+
+> **Verification:** everything here was run with Express 5.3 and Node.js 26.15. The comparison of languages also with Go 1.27, FastAPI and ASP.NET 10.
+
+## Notes
+
+| # | Note | The thing courses forget |
+|---|---|---|
+| 1 | [Methods: GET, POST and friends](./01-http-methods.md) | which requests may be repeated without damage |
+| 2 | [Parts of the address](./02-route-parameters.md) | `/users/me` never answers |
+| 3 | [After the question mark](./03-query-strings.md) | `?tag=a` is a text, and `?tag=a&tag=b` is a list |
+| 4 | [The body](./04-request-body.md) | why it's `undefined`, and who may set `isAdmin` |
+| 5 | [Several methods, one address](./05-route-chaining.md) | 404 or 405? |
+| 6 | [Splitting it into files](./06-express-router.md) | a server that says "listening" and isn't |
+
+**New to this?** Read them in order, and skip what's marked **(For later)**.
+
+## The first server
+
+```console
+$ npm init -y && npm pkg set type=module && npm install express
+```
 
 ```js
-app.get('/users/:id', (req, res) => {
-  res.json({ id: req.params.id });
+import express from 'express';
+
+const app = express();
+
+app.get('/hello/:name', (req, res) => {
+  res.json({ message: `Hello ${req.params.name}` });
+});
+
+app.listen(3000, (err) => {
+  if (err) throw err;
+  console.log('http://localhost:3000/hello/ada');
 });
 ```
 
-Everything in this topic is a variation on that sentence — how the path is matched
-(`req.params`), how the query string is parsed (`req.query`), how the body is
-parsed (`req.body`), which methods answer it, and how to keep the list from becoming
-a 900-line file.
+`app.get('/hello/:name', …)` means: "If somebody comes with **GET** and an address **like this**, run that function." That's a route. An API is a list of them.
 
-| # | Note | Covers |
-|---|------|--------|
-| 01 | [HTTP methods](./01-http-methods.md) | GET, POST, PUT, PATCH, DELETE, `app.all`, HEAD/OPTIONS |
-| 02 | [Route parameters](./02-route-parameters.md) | `req.params`, ordering, optional params, wildcards |
-| 03 | [Query strings](./03-query-strings.md) | `req.query`, the parser change in v5, coercion |
-| 04 | [Request body](./04-request-body.md) | `express.json()`, `req.body` being `undefined`, 400/413 |
-| 05 | [Route chaining](./05-route-chaining.md) | `app.route()`, grouping a resource |
-| 06 | [`express.Router()`](./06-express-router.md) | modular routes, `baseUrl`, `mergeParams` |
+## Four places where a client can put something
 
-> Verified on **Express 5.3.0**, Node **v22.22.3**. Every request/response pair
-> below was produced by running a server and calling it with `curl`.
-
-## Read this before following any Express tutorial
-
-**Express 5 changed the router.** npm installs 5.x by default now, and the routing
-syntax most posts use **throws at startup**:
-
-| Pattern | Express 4 | Express 5.3.0 |
-|---|---|---|
-| `app.get('*')` | works | ❌ `Missing parameter name at index 1: *` |
-| `app.get('/files/*')` | works | ❌ `Missing parameter name at index 8: /files/*` |
-| `app.get('/files/*splat')` | n/a | ✅ `req.params.splat` = `['a','b','c']` |
-| `app.get('/opt/:id?')` | works | ❌ `Unexpected ? at index 8: /opt/:id?` |
-| `app.get('/opt{/:id}')` | n/a | ✅ `req.params.id` or `{}` |
-| `app.get('/n/:id(\\d+)')` | works | ❌ `Unexpected ( at index 8: /n/:id(\d+)` |
-
-Those messages are verbatim. There is no deprecation warning — the app simply fails
-to boot. Details and replacements are in
-[02-route-parameters.md](./02-route-parameters.md).
-
-Three more v5 behaviours that differ from every v4 tutorial (all verified in the
-notes that follow):
-
-- `req.body` is **`undefined`** when no body parser matched — v4 gave `{}`.
-- `req.query` uses a **simple** parser by default, so `?filter[name]=x` produces the
-  key `"filter[name]"`, not a nested object.
-- **Async errors are caught**: a rejected promise in a handler goes to your error
-  middleware automatically.
-
-## The whole topic in one file
-
-```js
-const express = require('express');
-
-const app = express();
-app.use(express.json());                    // ← req.body (note 04)
-
-app.get('/items', listItems);               // ← methods   (note 01)
-app.post('/items', createItem);
-app.get('/items/:id', getItem);             // ← params    (note 02)
-//                   ^ GET /items?limit=10  ← query     (note 03)
-
-app.route('/tasks')                         // ← chaining  (note 05)
-  .get(listTasks)
-  .post(createTask);
-
-app.use('/api/v1', apiRouter);              // ← Router()  (note 06)
-app.listen(3000);
+```mermaid
+flowchart LR
+  r["PATCH /tasks/7?notify=yes<br/>Authorization: …<br/>{ done: true }"]
+  r --> p["/tasks/<b>7</b>"] --> p2["req.params<br/>which one?"]
+  r --> q["?<b>notify=yes</b>"] --> q2["req.query<br/>in what way?"]
+  r --> h["<b>headers</b>"] --> h2["req.get('…')<br/>who are you? which format?"]
+  r --> b["<b>body</b>"] --> b2["req.body<br/>the data itself"]
 ```
 
-## The request pipeline
+All four come from outside. **All four can contain anything**, no matter what your website sends. Whoever wants to can use `curl`.
 
-```
-  POST /api/v1/users/7/posts?draft=true
-        │
-        ▼
-  ┌─────────────────────────────────────────────┐
-  │ app.use(...) middleware, in order           │  parse body, log, auth
-  └─────────────────────────────────────────────┘
-        │
-        ▼
-  ┌─────────────────────────────────────────────┐
-  │ router: match method + path                 │
-  │   /api/v1  → mounted router                 │
-  │   /users   → users router                   │
-  │   /:id     → req.params = { id: '7' }       │
-  │   /posts   → posts router (mergeParams)     │
-  └─────────────────────────────────────────────┘
-        │
-        ▼
-  req.method  = 'POST'
-  req.params  = { id: '7' }            from the path
-  req.query   = { draft: 'true' }      from ?...
-  req.body    = { ... }                from the body, if parsed
-  req.baseUrl = '/api/v1/users'
-  req.path    = '/7/posts'
+## Try it
+
+[`examples/tasks.mjs`](./examples/tasks.mjs) is a small to-do API with everything from this topic:
+
+```console
+$ cd Express/10-routing/examples && npm install && npm start
+$ curl -i http://localhost:3000/tasks
+$ curl -i -X POST -H 'content-type: application/json' -d '{"title":"wash cup","isAdmin":true}' http://localhost:3000/tasks
 ```
 
-Four different sources of input, four different trust levels, four different
-validation stories. That's the whole topic.
+What happens to `isAdmin`? Then send broken JSON, `title` as a number, `PUT`, and an id that doesn't exist. Try to get a 500 out of it. If you manage to do that, you've found a mistake of mine.
 
-## Where these notes sit
+---
 
-Express is a framework, so it lives here rather than in
-[Foundations/](../../Foundations/) — that folder is deliberately framework-free.
-Prerequisites, in order:
-
-1. [Built-in Node Modules → `http`](../../Foundations/07-builtin-node-modules/03-http.md)
-   — what `express` is wrapping.
-2. [How the Internet Works](../../Foundations/01-how-the-internet-works/) — HTTP
-   methods and status codes.
-3. [JavaScript → Asynchronous JavaScript](../../JavaScript/06-async-javascript/) —
-   handlers are async.
-4. [npm](../../npm/) — installing Express, `npm run dev` while you curl it.
+[← 09. Tools for every day](../../Foundations/09-essential-dev-tools/) · [Express](../README.md) · **Next:** [01. Methods](./01-http-methods.md) →

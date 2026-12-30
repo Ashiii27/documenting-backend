@@ -1,331 +1,159 @@
 # `express.Router()` → modular routes
 
-Once an app passes ~20 routes, one file stops working: it's 600 lines, every change
-conflicts, and nobody can tell which endpoints exist.
+> Your `app.js` has 900 lines. Two people change it on the same day. The rest of the day, they're solving conflicts.
 
-`express.Router()` is a mini-app with only routing — no `listen`, no settings. You
-define routes on it, export it, and **mount** it at a path:
+**New to this?** Read sections 1, 2 and 4.
+
+## 1. One file for each thing
+
+A router is a small app without a server. It has routes, and you hang it somewhere:
 
 ```js
-// routes/users.js
-const router = require('express').Router();
+// tasks.routes.js
+import { Router } from 'express';
+export const tasks = Router();
 
-router.get('/', listUsers);
-router.get('/:id', getUser);
-
-module.exports = router;
+tasks.get('/', list);           // GET /tasks
+tasks.get('/:id', show);        // GET /tasks/7
 ```
 
 ```js
 // app.js
-const users = require('./routes/users');
-app.use('/users', users);           // GET /users/7 → router's '/:id'
+import { tasks } from './tasks.routes.js';
+app.use('/tasks', tasks);
 ```
 
-> Verified on Express 5.3.0 / Node v22.22.3.
+In the router, `/tasks` isn't mentioned any more. Express cuts it off:
 
-## 1. Mounting is prefix + delegation
-
-```
-request:  GET /users/7
-              │
-   app.use('/users', usersRouter)
-              │  strip '/users'
-              ▼
-   router sees: GET /7   → matches router.get('/:id')
+```mermaid
+flowchart LR
+  r["GET /tasks/7"] --> a["app.use('/tasks', …)<br/>takes away /tasks"] --> t["router sees<br/>GET /7"] --> h["'/:id' fits"]
 ```
 
-Inside the router, the visible path is only the remainder. Verified:
+| For `GET /users/7/posts?x=1` | in a router at `/users/:userId/posts` |
+|---|---|
+| `req.originalUrl` | `/users/7/posts?x=1`. **This one goes into your log** |
+| `req.baseUrl` | `/users/7/posts` |
+| `req.path` | `/` |
 
-```console
-$ curl http://localhost:3479/api/ping
-{"ping":true,"baseUrl":"/api","path":"/ping"}
-```
+For links to your own things, use `req.baseUrl` and not a fixed text. Then it's still right after you've moved the router to `/v1`.
 
-| Property | Value | Means |
-|---|---|---|
-| `req.baseUrl` | `/api` | the mount path |
-| `req.path` | `/ping` | the remainder this router matched |
-| `req.originalUrl` | `/api/ping` | the untouched URL |
-| `req.url` | `/ping` | path + query, as the router sees it |
-
-`req.originalUrl` is what you log; `req.baseUrl + req.path` reconstructs it.
-
-## 2. The file layout that scales
-
-```
-src/
-├── app.js                 # express(), global middleware, app.use(mounts)
-└── routes/
-    ├── index.js           # optional: mounts everything under /api/v1
-    ├── users.js
-    ├── posts.js
-    └── health.js
-```
+## 2. Protecting an area
 
 ```js
-// src/routes/users.js
-const express = require('express');
-const router = express.Router();
-const db = require('../db');
-
-router.get('/', async (req, res) => {
-  res.json(await db.users.list(req.query));
-});
-
-router.get('/:id', async (req, res) => {
-  const user = await db.users.find(req.params.id);
-  if (!user) return res.status(404).json({ error: 'not found' });
-  res.json(user);
-});
-
-module.exports = router;
-```
-
-```js
-// src/app.js
-const express = require('express');
-const app = express();
-
-app.use(express.json());
-app.use('/users', require('./routes/users'));
-app.use('/posts', require('./routes/posts'));
-app.use('/health', require('./routes/health'));
-
-module.exports = app;        // server.js calls app.listen()
-```
-
-Exporting `app` separately from `listen()` is what makes integration tests possible
-(supertest can drive `app` without binding a port).
-
-### Nesting routers
-
-A router can mount other routers — the standard `/api/v1` grouping:
-
-```js
-const api = express.Router();
-api.use('/users', require('./routes/users'));
-api.use('/posts', require('./routes/posts'));
-api.get('/health', (req, res) => res.json({ ok: true }));
-
-app.use('/api/v1', api);
-```
-
-```
-POST /api/v1/users/7/posts
-      └─ /api/v1 ─┘└ users ┘└ /:id ┘└ posts ┘
-```
-
-Each level strips its own prefix before delegating. Verified: `/api/v1/users/9`
-resolves through two mounted routers to `{ userId: '9' }`.
-
-## 3. Router-level middleware
-
-`router.use(...)` applies to **every route defined below it in that router**:
-
-```js
-const api = express.Router();
-
-api.use((req, res, next) => {
-  res.set('x-api', 'hit');           // verified: present on all /api responses
-  next();
-});
-
-api.get('/ping', handler);           // x-api: hit
-```
-
-```console
-$ curl -i http://localhost:3479/api/ping | grep -i x-api
-x-api: hit
-```
-
-This is the cleanest place for auth on a whole resource family:
-
-```js
-router.use(requireAuth);
-router.use(loadOwnership);           // 403 if the record isn't the caller's
-```
-
-Ordering works exactly like the app: middleware registered after a route does not
-affect it. `router.use(mw)` before all routes = applies to all; after some routes =
-applies to the rest.
-
-A router is real middleware, so it can be mounted conditionally too:
-
-```js
-if (process.env.NODE_ENV !== 'production') {
-  app.use('/debug', require('./routes/debug'));
-}
-```
-
-That's the safe way to ship internal endpoints: they *don't exist* in production.
-
-## 4. `mergeParams` — when a nested router needs the parent's params
-
-By default a router starts with an **empty** `req.params`. Mount-path params belong
-to the parent.
-
-```js
-const postsNoMerge = express.Router();                     // default: false
-postsNoMerge.get('/', (req, res) => res.json({ params: req.params }));
-
-const postsMerge = express.Router({ mergeParams: true });
-postsMerge.get('/', (req, res) => res.json({ params: req.params }));
-
-const users = express.Router();
-users.use('/:userId/posts', postsNoMerge);
-users.use('/:userId/postsM', postsMerge);
-app.use('/users', users);
-```
-
-```console
-$ curl http://localhost:3472/users/9/posts    → {"router":"no-merge","params":{}}
-$ curl http://localhost:3472/users/9/postsM   → {"router":"merge","params":{"userId":"9"}}
-```
-
-Same for app-level mounts — verified: `app.use('/orgs/:orgId', orgRouter)` gives
-`{}` inside `orgRouter`:
-
-```console
-$ curl http://localhost:3479/orgs/42/members → {"params":{}}
-```
-
-The fix is `express.Router({ mergeParams: true })` on the **router that needs to
-see** the ancestor's param. Note the precedence subtlety: with mergeParams, a param
-of the same name declared in the child wins.
-
-## 5. 404s and errors, scoped
-
-A router can own its own 404 for its prefix:
-
-```js
-api.use((req, res) => res.status(404).json({ where: 'api router', path: req.path }));
-```
-
-```console
-$ curl http://localhost:3479/api/anything    → {"where":"api router","path":"/anything"}
-$ curl http://localhost:3479/elsewhere       → {"where":"app","path":"/elsewhere"}
-```
-
-The router's handler only runs for requests that reached the router, i.e. under
-`/api`. Anything else continues down the app's stack. Useful when an API prefix
-should return JSON while the rest of the app serves HTML.
-
-Error handlers are the same idea, with four arguments:
-
-```js
-// routes/users.js
-router.use((err, req, res, next) => {
-  if (err.code === 'NOT_FOUND') return res.status(404).json({ error: 'no such user' });
-  next(err);                    // ← pass on anything you don't own
-});
-```
-
-**Always call `next(err)`** for errors you don't recognise. Swallowing them turns a
-500 into an empty 404 and hides bugs for months.
-
-## 6. Router options
-
-```js
-express.Router({
-  caseSensitive: true,    // /Users ≠ /users
-  strict: true,           // /thing ≠ /thing/
-  mergeParams: true,      // inherit ancestor params
-});
-```
-
-Verified with a router mounted at `/strict` using the first two:
-
-```console
-/strict/thing   -> 200
-/strict/thing/  -> 404      ← strict
-/strict/THING   -> 404      ← caseSensitive
-```
-
-At app level the same two knobs exist as `app.set('case sensitive routing', true)` /
-`app.set('strict routing', true)`. Defaults are `false` for both, so `/items/` and
-`/ITEMS` normally hit the `/items` route (verified: both 200).
-
-Opinion: leave them `false`. Trailing-slash strictness generates support tickets and
-breaks clients that append `/`.
-
-## 7. Common shapes
-
-**Resource router with a chained block per path** (see
-[05-route-chaining.md](./05-route-chaining.md)):
-
-```js
-router.route('/').get(list).post(create);
-router.route('/:id').all(load).get(show).put(replace).delete(destroy);
-```
-
-**Versioned API**
-
-```js
-app.use('/api/v1', require('./routes/v1'));
-app.use('/api/v2', require('./routes/v2'));
-```
-
-Versioning by mount path means both versions can share middleware and models, and a
-`Sunset` header or deprecation warning can be attached per version.
-
-**Feature router**
-
-```js
-app.use('/billing', require('./features/billing/routes'));
-```
-
-Routes, controllers, and services live together; you can delete the folder and the
-feature is gone — no archaeology in a shared `routes/` directory.
-
-**Shared middleware per router**
-
-```js
-const admin = express.Router();
-admin.use(requireAuth, requireRole('admin'));
+const admin = Router();
+admin.use(requireLogin, requireAdmin);     // for everything below this line
 admin.get('/stats', stats);
-admin.get('/users', adminList);
+admin.delete('/users/:id', removeUser);
 app.use('/admin', admin);
 ```
 
-One line of auth for the whole area, and it's impossible to add an admin route
-"forgetting" the check — the check is on the mount.
+That's the best reason for routers. Whoever adds a new route next year **can't forget the protection**.
 
-## 8. Pitfalls
+⚠️ "Below this line" is meant literally. A route above `admin.use` is open to everyone.
 
-- **Mount order.** `app.use('/users', users)` before `app.use('/users/me', me)` means
-  `me` never runs — routers are tried in order, like routes.
-- **Expecting parent params** → `mergeParams: true`.
-- **`router.listen()`** — doesn't exist; only `app` listens.
-- **Mounting the same router twice** with state — routers are stateless, so mounting
-  twice is fine, but middleware runs twice.
-- **A catch-all inside a router** swallowing the app's 404 handler — intended for its
-  prefix, but surprising if the mount path is `/`.
-- **Defining routes after `module.exports`** — works, but nothing registers them.
-- **Circular requires** (`routes/users.js` requires `app.js` which requires it) — pass
-  what you need (db, config) as a module, or a factory function.
-- **One giant `routes/index.js`** — that's the file you were trying to escape.
-
-## 9. Cheat sheet
+## 3. Routers in routers (For later)
 
 ```js
-const router = express.Router();
-const router = express.Router({ mergeParams: true, caseSensitive: true, strict: true });
+const api = Router();
+api.use('/tasks', tasks);
+api.use('/users', users);
+app.use('/v1', api);              // GET /v1/tasks/7
+```
 
-router.get('/:id', h);
-router.use(mw);                  // all routes below, in this router
-router.route('/x').get(a).post(b);
+If a router needs something from the address **above** it, you have to say so:
 
-app.use('/users', router);       // mount (prefix)
-api.use('/users', usersRouter);  // nest
+```js
+const posts = Router({ mergeParams: true });
+users.use('/:userId/posts', posts);        // in posts: req.params.userId
+```
 
-req.baseUrl      // '/users'
-req.path         // '/7'
-req.originalUrl  // '/api/v1/users/7'
+Without `mergeParams`, `req.params` is empty there. No error, just `undefined`. If your query says "all posts of user `undefined`", that's where it comes from.
+
+## 4. The start that lies
+
+Nearly every tutorial has this line:
+
+```js
+app.listen(3000, () => console.log('listening on 3000'));
+```
+
+I started it while the port was already taken:
+
+```console
+$ node server.js
+listening on 3000
+$ echo $?
+0
+```
+
+It says that it's running. It isn't. And it even reports success (`0`), so the system that should restart it thinks everything's fine. **Express 5 calls your function even if something went wrong**, and hands you the error. You have to look at it:
+
+```js
+app.listen(3000, (err) => {
+  if (err) throw err;
+  console.log('listening on 3000');
+});
 ```
 
 ```
-file per resource → routes/users.js exports a Router
-app.js           → app.use mounts; exports app (no listen) for tests
-404 per prefix   → router.use((req,res)=>…) before leaving the router
+Error: listen EADDRINUSE: address already in use :::3000
 ```
+
+Much better. (How to find out who has the port: [topic 9](../../Foundations/09-essential-dev-tools/).)
+
+## 5. `app` and `listen` in two files
+
+```js
+// app.js      builds the app and exports it
+export const app = express();
+
+// server.js   starts it
+import { app } from './app.js';
+app.listen(process.env.PORT ?? 3000, (err) => { if (err) throw err; });
+```
+
+Then a test can take the app without a port being opened. [Topic 21](../../Testing/21-testing/04-testing-an-api.md) needs this.
+
+## 6. By type or by subject?
+
+```
+routes/  controllers/  services/        by type
+tasks/   users/   billing/              by subject
+```
+
+At the beginning, both are the same. With 20 subjects, you have three folders with 20 files each, and for one change you jump between all three. I'd sort by subject from the start: everything about billing is in `billing/`. [Topic 31](../../SystemDesign/31-architecture/) goes further into this.
+
+## Things people get wrong
+
+| | |
+|---|---|
+| `app.use('/users', users)` before `app.use('/users/me', me)` | the first one [gets it](./02-route-parameters.md), if something in it fits |
+| 404 function above the routers | nothing is found any more. It belongs at the end |
+| two files that import each other | something is [`undefined`](../../Foundations/05-nodejs-essentials/06-how-module-system-works.md) at the start |
+| `/Tasks/` works, too | yes. Upper case and a slash at the end don't matter to Express, unless you set `strict` and `caseSensitive`. Your cache sees two addresses, though |
+
+## In your language
+
+| | A group of routes |
+|---|---|
+| Express | `Router()`, `app.use('/tasks', r)` |
+| FastAPI | `APIRouter(prefix="/tasks", dependencies=[Depends(login)])` |
+| Go | `mux.Handle("/tasks/", http.StripPrefix(…))`, or `chi` with `r.Route("/tasks", …)` |
+| Spring | a class with `@RequestMapping("/tasks")` |
+| ASP.NET | `app.MapGroup("/tasks").RequireAuthorization()` |
+
+## Cheat sheet
+
+```
+const r = Router(); app.use('/tasks', r)
+r.use(requireLogin)                at the top: nobody can forget it
+Router({ mergeParams: true })      sees placeholders from above
+req.originalUrl                    for logs
+app.listen(p, (err) => { if (err) throw err; … })     always!
+app.js builds, server.js starts    for tests
+```
+
+---
+
+[← 05. Several methods, one address](./05-route-chaining.md) · [10 index](./README.md) · **Next topic:** [11. Middleware](../11-middleware/) →

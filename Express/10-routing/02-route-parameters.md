@@ -1,252 +1,152 @@
 # Route parameters (`req.params`)
 
-A colon in the path marks a **segment that varies**:
+> You add `/users/me`, so that people can see their own profile. It answers: "There's no user with the id *me*."
+
+**New to this?** Read sections 1 to 3.
+
+## 1. Placeholders
 
 ```js
 app.get('/users/:userId/books/:bookId', (req, res) => {
-  res.json({ params: req.params });
+  res.json(req.params);
 });
 ```
 
 ```console
-$ curl http://localhost:3471/users/7/books/42
-{"params":{"userId":"7","bookId":"42"}}
+$ curl http://localhost:3000/users/7/books/42
+{"userId":"7","bookId":"42"}
 ```
 
-Three facts to internalise immediately:
+Look closely: `"7"`, in quotation marks. **It's always a text.** And it can be any text:
 
-1. **Values are always strings.** `"7"`, not `7`.
-2. **They are URL-decoded** before you see them.
-3. **Each param matches exactly one path segment** — no slashes.
+| Somebody sends | `req.params.id` |
+|---|---|
+| `/tasks/7` | `"7"` |
+| `/tasks/abc` | `"abc"` |
+| `/tasks/ada%20l` | `"ada l"`: decoded already |
+| `/tasks/a%2Fb` | `"a/b"`: a slash may be in it! |
+| `/tasks/7/8` | no match: one placeholder, one part |
+| `/tasks/%zz` | 400 from Express. Your function isn't even called |
 
-> Verified on Express 5.3.0 / Node v22.22.3. The startup errors in §5 are
-> verbatim from `app.get(pattern, handler)`.
+The one with the slash matters if you make a file path out of it: `..%2F..%2F.env`. [How to prevent this](../../Foundations/07-builtin-node-modules/01-path.md).
 
-## 1. Multiple params, and the types are strings
-
-```console
-$ curl "http://localhost:3476/users/ada%20lovelace/books/a%2Fb"
-{"params":{"userId":"ada lovelace","bookId":"a/b"},"raw":"/users/ada%20lovelace/books/a%2Fb"}
-```
-
-- `%20` came back as a space — Express decodes with `decodeURIComponent`.
-- `%2F` became `/` **inside the param value**. An encoded slash is legal in a
-  segment; a literal one is not (see §2).
-- `req.params.bookId === 'a/b'` — the value can contain characters the path
-  couldn't.
-
-Because they're strings, every numeric id needs converting, and every conversion
-needs a guard:
+## 2. Check, then convert
 
 ```js
-app.get('/n/:id', (req, res) => {
-  if (!/^\d+$/.test(req.params.id)) {
-    return res.status(400).json({ error: 'id must be numeric' });
-  }
-  res.json({ id: Number(req.params.id) });
-});
+if (!/^[1-9]\d{0,8}$/.test(req.params.id)) {
+  return res.status(400).json({ error: 'the id must be a number' });
+}
+const id = Number(req.params.id);
 ```
 
-```console
-$ curl http://localhost:3476/n/42   →  {"id":42,"asNumber":"number"}
-$ curl http://localhost:3476/n/abc  →  {"error":"id must be numeric"}
-```
+Why not just `Number(…)`?
 
-`Number('abc')` is `NaN`, and `parseInt('12abc')` is `12` — both are the kind of bug
-that reaches the database. Validate the string first, convert second.
-
-**Never interpolate a param into SQL.** `req.params.id` is user input:
-
-```js
-await db.query(`SELECT * FROM books WHERE id = ${req.params.bookId}`);   // ❌ injection
-await db.query('SELECT * FROM books WHERE id = $1', [req.params.bookId]); // ✅
-```
-
-## 2. One segment, exactly
-
-A param does not match across slashes:
-
-```console
-$ curl -o /dev/null -w "%{http_code}" http://localhost:3476/multi/1/2/3
-404
-```
-
-`/multi/:a/:b` matches `/multi/1/2` only. For multi-segment values you need a
-wildcard (§5) or a query string.
-
-## 3. Route order decides who wins
-
-Routes are tried **in registration order**, first match wins. A param route will
-happily swallow a literal path registered after it:
-
-```js
-app.get('/bad/:id', (req, res) => res.json({ matched: 'param', id: req.params.id }));
-app.get('/bad/special', (req, res) => res.json({ matched: 'literal' }));
-```
-
-```console
-$ curl http://localhost:3474/bad/special
-{"matched":"param","id":"special"}          ← the literal route is dead code
-```
-
-Reverse the order and it behaves as expected:
-
-```console
-$ curl http://localhost:3474/good/special   →  {"matched":"literal"}
-$ curl http://localhost:3474/good/123       →  {"matched":"param","id":"123"}
-```
-
-Rules that follow from this:
-
-- **Static before dynamic**, always: `/users/me`, `/users/search`,
-  `/users/import` go above `/users/:id`.
-- A shadowed route is silent — no warning, no error. It's why "my `/users/me`
-  endpoint returns 404 for id `me`" happens.
-- Same rule applies inside a router, and across mounted routers in mount order.
-
-## 4. Optional parameters — v5 syntax only
-
-Express 4's `:id?` is gone. Use braces:
-
-```js
-app.get('/optional{/:id}', (req, res) => res.json({ note: 'optional param', params: req.params }));
-```
-
-```console
-$ curl http://localhost:3471/optional     →  {"note":"optional param","params":{}}
-$ curl http://localhost:3471/optional/5   →  {"note":"optional param","params":{"id":"5"}}
-```
-
-Braces also work for literal optional text: `/ab{cd}ef` matches `/abcdef` and
-`/abef` — that pattern registers fine in v5.
-
-Prefer two explicit routes when the behaviour differs, which is almost always:
-
-```js
-app.get('/reports', listAll);
-app.get('/reports/:year', listByYear);
-```
-
-## 5. Wildcards and the v5 breaking changes
-
-Everything below was tested by calling `app.get(pattern, handler)` inside a
-`try/catch`. The v4 patterns don't warn — they **throw at startup**:
-
-| Pattern | Result | Message |
+| | `Number(x)` | `parseInt(x)` |
 |---|---|---|
-| `*` | ❌ throws | `Missing parameter name at index 1: *` |
-| `/files/*` | ❌ throws | `Missing parameter name at index 8: /files/*` |
-| `/files/*splat` | ✅ | `req.params.splat` |
-| `/opt/:id?` | ❌ throws | `Unexpected ? at index 8: /opt/:id?` |
-| `/opt{/:id}` | ✅ | optional |
-| `/num/:id(\\d+)` | ❌ throws | `Unexpected ( at index 8: /num/:id(\d+)` |
-| `/ab{cd}ef` | ✅ | literal, optional text |
+| `"abc"` | `NaN` | `NaN` |
+| `"12abc"` | `NaN` | **12** |
+| `"1e3"` | **1000** | 1 |
+| `""` | **0** | `NaN` |
 
-Wildcards must now be **named**, and the captured value is an **array**:
+If `NaN` gets into your database query, you get a 500, or an empty result with no hint. A 400 right at the door is kinder to everyone.
 
-```js
-app.get('/files/*splat', (req, res) => res.json({ params: req.params }));
-```
-
-```console
-$ curl http://localhost:3471/files/a/b/c
-{"note":"wildcard","params":{"splat":["a","b","c"]}}
-```
-
-For a catch-all 404 or proxy route:
-
-```js
-app.use('/proxy/*path', proxyHandler);     // req.params.path is an array of segments
-app.use((req, res) => res.status(404).json({ error: 'not found' }));   // no path needed
-```
-
-### Inline regex is gone — validate in the handler
-
-v4 allowed `'/users/:id(\\d+)'`. v5 throws. The replacement is boring and better:
-
-```js
-app.get('/users/:id', (req, res, next) => {
-  if (!/^\d+$/.test(req.params.id)) return next();    // fall through to other routes
-  res.json({ id: Number(req.params.id) });
-});
-```
-
-`next()` (not `next('route')`) lets later handlers try; the request ends as a 404 if
-nothing else matches. `router.param()` is the tidier version when the rule applies
-to several routes:
+If many routes use the same `:id`, write it once:
 
 ```js
 router.param('id', (req, res, next, raw) => {
-  if (!/^\d+$/.test(raw)) return res.status(400).json({ error: 'bad id' });
-  req.resourceId = Number(raw);
+  if (!/^[1-9]\d{0,8}$/.test(raw)) return res.status(400).json({ error: 'the id must be a number' });
+  req.task = tasks.get(Number(raw));
+  if (!req.task) return res.status(404).json({ error: 'no such task' });
   next();
 });
 ```
 
-## 6. Arrays of paths, and params inside routers
+It runs before every route with `:id` in it. After that, `req.task` is always there.
 
-The same handler for several paths:
+⚠️ That the id is **valid** doesn't mean that this person may see it. `/orders/42` from Bob, though order 42 is Ada's: that's one of the most common security holes in APIs. [Topic 19](../../Security/19-authentication-and-authorization/) is about it.
 
-```js
-app.get(['/first', '/second'], (req, res) => res.json({ matched: req.path }));
-```
-
-```console
-$ curl http://localhost:3476/second →  {"matched":"/second"}
-```
-
-Inside a mounted router, params from the **mount path** are not visible by default.
-Mounting `/users/:userId/posts` on a router means the posts router sees `{}` unless
-it opts in with `mergeParams` — verified in
-[06-express-router.md](./06-express-router.md) §4.
-
-## 7. Where each kind of input belongs
-
-| Input | Example | Route |
-|---|---|---|
-| identifies a resource | `/users/7` | **param** |
-| filters/sorts/paginates a list | `/users?role=admin&page=2` | **query** |
-| request payload | `{ "name": "Ada" }` | **body** |
-| tenant/locale | `/api/v1/en/users` | param or fixed prefix |
-
-The heuristic: **params select, query modifies.** `/users/7?expand=posts` reads as
-"resource 7, with an option". `/users?id=7` throws away the resource-ness of the
-URL and breaks caching (query strings are usually ignored by caches and CDNs —
-they're the same URL to a proxy only if it's configured to vary on them).
-
-## 8. Pitfalls
-
-- **Treating params as numbers.** They're strings; `id + 1` gives `"71"`.
-- **No validation.** `Number('abc')` → `NaN` → `WHERE id = NaN` → confusing 500s.
-- **Registering `/users/:id` above `/users/me`.** Silent shadowing.
-- **Copy-pasting a v4 tutorial.** `:id?`, `*`, `*` suffixes, and inline regex all
-  throw at boot in Express 5.
-- **Expecting `*` to be a string.** `req.params.splat` is an array.
-- **Using params for filters.** `/users/role/admin` as a "route" instead of
-  `?role=admin` — unwieldy for combinations, and unrepresentable for "no filter".
-- **Decoded values used as paths.** `%2F` inside a param means a value can contain
-  `/`; don't blindly use params in filesystem paths (`../../etc/passwd`).
-- **Forgetting `mergeParams`** when a nested router needs a parent param.
-
-## 9. Cheat sheet
+## 3. The first one wins
 
 ```js
-app.get('/users/:id', h)                 // one segment, always a string
-app.get('/a/:a/b/:b', h)                 // req.params = { a, b }
-app.get('/opt{/:id}', h)                 // v5 optional
-app.get('/files/*splat', h)              // v5 wildcard → array
-app.get(['/a', '/b'], h)                 // several paths, one handler
-router.param('id', validate)             // shared param guard
-express.Router({ mergeParams: true })    // see parent params
-
-// v4 → v5
-'*'          → '/*splat'      (or app.use(handler) with no path)
-'/f/*'       → '/f/*splat'
-'/o/:id?'    → '/o{/:id}'
-'/n/:id(\\d+)' → validate inside the handler
+app.get('/users/:id', one);
+app.get('/users/me', me);      // is never reached
 ```
 
+Express goes through the list from top to bottom and takes the first that fits. And `me` fits `:id`. No warning, no error.
+
+```mermaid
+flowchart LR
+  r["GET /users/me"] --> a{{"/users/:id<br/>fits?"}}
+  a -->|"yes, id = me"| x["one()<br/>no such user"]
+  a -.-|"never gets here"| b["/users/me"]
+  class x bad
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
 ```
-order:   static routes ABOVE dynamic routes
-types:   String(req.params.x); validate before Number()
+
+**So: fixed addresses first, placeholders after them.** Other languages see this differently. I registered the same two routes, in the same wrong order:
+
+| | `GET /users/me` |
+|---|---|
+| Express | the user with id "me" |
+| FastAPI | the user with id "me" |
+| Go | **you** |
+| ASP.NET | **you** |
+
+Go and ASP.NET (and Spring) take the more **precise** address, no matter where it is. Go even refuses to start if two routes are equally precise and contradict each other. Try it: [`order.mjs`](./examples/order.mjs), [`order.py`](./examples/order.py), [`order.go`](./examples/order.go).
+
+## 4. Everything below it, and optional parts (For later)
+
+```js
+app.get('/files/*path', (req, res) => res.json(req.params));   // GET /files/a/b%2Fc → {"path":["a","b/c"]}
+app.get('/reports{/:year}', report);                           // with and without a year
 ```
+
+`path` is a **list**, not a text. In Express 4, both were written differently, and [the old way doesn't start any more](../README.md).
+
+For optional parts, two routes are usually clearer. "All reports" and "one year" are two different answers anyway.
+
+## 5. Address or question mark?
+
+| | |
+|---|---|
+| `/users/7` | **which** thing: into the address |
+| `/users?role=admin&page=2` | **how** to show them: after the question mark |
+
+A little test: if you leave it out, does the question still make sense? "All users, no matter which role": yes. So it's a filter, and [belongs after the question mark](./03-query-strings.md).
+
+And put no secrets into either. Addresses end up in logs, in the browser's history, and at other websites.
+
+## Practice
+
+Which of these four can answer `GET /tasks/count`?
+
+```js
+app.get('/tasks', a);
+app.get('/tasks/:id', b);
+app.get('/tasks/count', c);
+app.get('/tasks/*rest', d);
+```
+
+<details>
+<summary>Answer</summary>
+
+`b`, `c` and `d` would all fit. `b` comes first, so it gets it, with the id `"count"`. Move `c` above `b`.
+
+`a` doesn't fit: an address must match as a whole.
+
+</details>
+
+## Cheat sheet
+
+```
+req.params.id                always a text, already decoded
+/^[1-9]\d{0,8}$/.test(id)    check, then Number()
+router.param('id', …)        once for all routes with :id
+fixed before placeholder     /users/me above /users/:id
+/files/*path                 everything below, as a list
+/reports{/:year}             optional
+```
+
+---
+
+[← 01. Methods](./01-http-methods.md) · [10 index](./README.md) · **Next:** [03. After the question mark](./03-query-strings.md) →

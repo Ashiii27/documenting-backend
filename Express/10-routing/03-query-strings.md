@@ -1,277 +1,138 @@
 # Query strings (`req.query`)
 
-Everything after `?` in the URL, parsed into an object:
+> `/tasks?tag=tea` works. One day somebody sends `/tasks?tag=tea&tag=milk`, and your server answers with a 500: "`toLowerCase` is not a function".
 
-```
-GET /search?q=ada&limit=20&tags=a&tags=b
-                │
-                ▼
-req.query = { q: 'ada', limit: '20', tags: ['a', 'b'] }
-```
+**New to this?** Read sections 1 to 3.
 
-Query strings are for **modifying** a request whose resource is already identified
-by the path: filtering, sorting, pagination, search, field selection.
+## 1. What arrives
 
-> Verified on Express 5.3.0 / Node v22.22.3. Note the parser changed between
-> Express 4 and 5 — §3 is the section that breaks copied code.
+Everything after the `?` is for wishes: filter, sort, "page 2, please".
 
-## 1. The basics
+| Somebody sends | `req.query` |
+|---|---|
+| `?a=1` | `{ a: "1" }`, a text |
+| `?a=1&a=2` | `{ a: ["1", "2"] }`, **a list** |
+| `?a=` or `?a` | `{ a: "" }` |
+| `?a=x+y` or `?a=x%20y` | `{ a: "x y" }` |
+| `?a[b]=1` | `{ "a[b]": "1" }` |
+| nothing | `{}` |
+
+So `req.query.a` can be three things: a text, a list, or not there. And the **client** decides which, not you. That's the 500 from the beginning.
 
 ```js
-app.get('/search', (req, res) => {
-  res.json({ query: req.query, keys: Object.keys(req.query) });
+const one = (v) => (Array.isArray(v) ? v[0] : v);
+const many = (v) => (v === undefined ? [] : [].concat(v));
+```
+
+A real plus has to be sent as `%2B`. If somebody searches for `C++` and your log says `"C  "`, their client has forgotten that.
+
+## 2. Limits, or somebody else sets them
+
+```js
+const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 20, 1), 100);
+```
+
+Read from the inside: make it a number, take 20 if it isn't one, at least 1, at most 100. Without this line, `?limit=99999999` fetches your whole database into memory. **Every list needs an upper limit.** And tell people about it in your documentation.
+
+Should nonsense be corrected quietly (as here), or refused with a 400? For `limit`, both are fine. For a filter, always refuse: if somebody writes `?stauts=open`, they believe that they're seeing only open orders, and in fact they're seeing all of them.
+
+## 3. ⚠️ Sorting
+
+```js
+db.query(`SELECT * FROM tasks ORDER BY ${req.query.sort}`);   // ❌
+```
+
+Whatever is in there becomes part of the command: [SQL injection](../../Security/20-api-security/01-injection.md). And here, the usual protection with `$1` doesn't work, because names of columns can't be passed that way. So use a list of what's allowed:
+
+```js
+const columns = { title: 'title', newest: 'created_at DESC' };
+const order = Object.hasOwn(columns, req.query.sort) ? columns[req.query.sort] : 'id';
+```
+
+(Why `Object.hasOwn` and not just `columns[…] ?? 'id'`? Because `?sort=constructor` exists on every object.)
+
+## 4. Let a library do it
+
+If there are more than two, describe what you expect, and check it in one go:
+
+```js
+import { z } from 'zod';
+
+const ListQuery = z.strictObject({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  sort: z.enum(['title', 'newest']).default('newest'),
+  done: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
+});
+
+app.get('/tasks', (req, res) => {
+  const result = ListQuery.safeParse(req.query);
+  if (!result.success) return res.status(400).json({ error: result.error.issues });
+  const { page, limit, sort, done } = result.data;   // real numbers, real defaults
 });
 ```
 
-```console
-$ curl "http://localhost:3471/search?a=1"
-{"query":{"a":"1"},"keys":["a"]}
+`strictObject` refuses names that it doesn't know. That catches `stauts`.
 
-$ curl "http://localhost:3471/search?a=1&a=2&a=3"
-{"query":{"a":["1","2","3"]},"keys":["a"]}
+⚠️ For `done`, don't use `z.coerce.boolean()`. It turns the text `"false"` into **`true`**, because in JavaScript, every text that isn't empty counts as true.
 
-$ curl "http://localhost:3471/search?q=hello+world"
-{"query":{"q":"hello world"},"keys":["q"]}
+And one new thing in Express 5: you can't store the result in `req.query` any more.
 
-$ curl "http://localhost:3471/search?empty="
-{"query":{"empty":""},"keys":["empty"]}
-
-$ curl "http://localhost:3471/search?noequals"
-{"query":{"noequals":""},"keys":["noequals"]}
-
-$ curl "http://localhost:3471/search?x=1&y="
-{"query":{"x":"1","y":""},"keys":["x","y"]}
+```
+TypeError: Cannot set property query of #<IncomingMessage> which has only a getter
 ```
 
-What that tells you:
+Many older validation packages do exactly that. Put it into `res.locals.query`, or use it directly.
 
-| Input | `req.query` | Surprise |
-|---|---|---|
-| `?a=1` | `{ a: '1' }` | string, not number |
-| `?a=1&a=2&a=3` | `{ a: ['1','2','3'] }` | repeated key → **array** |
-| `?q=hello+world` | `{ q: 'hello world' }` | `+` decoded as space |
-| `?empty=` | `{ empty: '' }` | present but falsy |
-| `?noequals` | `{ noequals: '' }` | bare key allowed |
-| no `?` at all | `{}` | never `undefined` |
+## 5. Lists inside of lists (For later)
 
-**A key's type depends on how many times the client sent it.** That's the single
-biggest source of query bugs:
-
-```js
-const tags = req.query.tags;      // 'a'  OR  ['a','b']  OR  undefined
-```
-
-Normalise once, at the edge:
-
-```js
-const asArray = (v) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
-const tags = asArray(req.query.tags);      // always an array
-```
-
-## 2. Everything is a string — coerce and bound it
-
-```js
-const limit = Math.min(Number(req.query.limit) || 20, 100);
-const page = Math.max(Number(req.query.page) || 1, 1);
-```
-
-Without bounds, `?limit=100000` is a denial-of-service, and `?page=-5` is a negative
-`OFFSET` in your SQL.
-
-A small parsing layer pays for itself immediately:
-
-```js
-function parseListQuery(query) {
-  const page = Math.max(parseInt(query.page, 10) || 1, 1);
-  const limit = Math.min(Math.max(parseInt(query.limit, 10) || 20, 1), 100);
-  const sort = ['name', 'createdAt', 'id'].includes(query.sort) ? query.sort : 'id';
-  const order = query.order === 'desc' ? 'DESC' : 'ASC';     // allowlist, not interpolation
-  const q = typeof query.q === 'string' ? query.q.slice(0, 200) : undefined;
-  return { page, limit, sort, order, q, offset: (page - 1) * limit };
-}
-```
-
-Two rules encoded there:
-
-- **Allowlist** anything that reaches `ORDER BY` or a column name. It can't be
-  parameterised like a value can.
-- **Clamp** anything numeric. Validation is not optional just because it came from
-  the URL.
-
-## 3. The parser changed: Express 4 ≠ Express 5
-
-Express 4 defaulted to the `extended` parser (`qs`), which turns bracketed keys
-into nested objects. **Express 5 defaults to `simple`** (Node's `querystring`),
-which treats them as literal keys. Verified on 5.3.0:
-
-```console
-$ curl -g "http://localhost:3472/search?filter[name]=x&filter[age]=2"
-{"query":{"filter[name]":"x","filter[age]":"2"}}
-
-$ curl -g "http://localhost:3472/search?arr[]=1&arr[]=2"
-{"query":{"arr[]":["1","2"]}}
-```
-
-So in Express 5, `req.query.filter` is `undefined` and you have two keys literally
-named `filter[name]` and `filter[age]`. Code written for v4 that does
-`req.query.filter.name` breaks silently.
-
-### Opting back into `extended`
+Express 4 turned `?filter[name]=ada` into an object. Express 5 doesn't, unless you ask for it:
 
 ```js
 app.set('query parser', 'extended');
 ```
 
-```console
-$ curl -g "http://localhost:3473/ext?filter[name]=x&filter[age]=2"
-{"query":{"filter":{"name":"x","age":"2"}}}
-```
+I'd leave it. With objects, there are more possible shapes, and so more to check. A MongoDB query like `find({ email: req.query.email })` even becomes [a security hole](../../Security/20-api-security/01-injection.md) if somebody sends `?email[$ne]=x`.
 
-The setting is per-app and must be set before routes are used. Options:
+There's also a silent limit: only the first **1,000** entries arrive. I sent 1,200, and 200 were simply gone. For large amounts, use a [body](./04-request-body.md).
 
-| Value | Behaviour |
-|---|---|
-| `'simple'` | default in v5; flat keys, arrays on repeat |
-| `'extended'` | default in v4; nested objects/arrays via `qs` |
-| `false` | `req.query` is an empty object (access `req.url` yourself) |
-| custom function | `(str) => parsedObject` — full control |
+## 6. Pages (For later)
 
-**Recommendation:** keep `simple`. Nested query objects are a specification
-nobody's frontend actually uses, they invite prototype-pollution bugs
-(`?__proto__[x]=1`), and flat keys are trivially validated. If your clients already
-send `filter[role]=admin`, switch to `extended` deliberately and document it.
+`?page=2&limit=20` is easy to build. With a lot of data, two problems appear: page 5,000 is slow, because the database has to count past 100,000 rows first. And if something new comes in while somebody is turning the page, they see one entry twice.
 
-### curl gotcha
+The better way is "20 after **this** one": `?after=8812&limit=20`. [Topic 12](../12-restful-api-design/) and [the one on databases](../../Database/22-databases-in-depth/) show how.
 
-```console
-$ curl "http://localhost:3471/search?filter[name]=x"
-# (no output — curl treats [] as a glob)
+## Things people get wrong
 
-$ curl -g "http://localhost:3471/search?filter[name]=x"      # ✅ -g disables globbing
-```
+- **Searching with `curl` without quotation marks.** `curl localhost:3000/tasks?a=1&b=2` sends only `a=1`. The `&` is a command of the shell. Always put the address in quotation marks.
+- **Secrets in the address.** `?token=…` ends up in every log.
+- **"Caches ignore what's after the question mark."** Most don't: for browsers and most CDNs, `?a=1` and `?a=2` are two entries. And that's why `?utm_source=…` can make your cache useless. In your CDN, you can set which ones count.
 
-`curl` interprets `[` `]` as URL glob ranges. Use `-g` (or `--globoff`) whenever
-you test bracket-style query params. This cost me an empty response the first time.
+## In your language
 
-## 4. Validating: parse, don't validate in place
+| | The first value | All of them |
+|---|---|---|
+| Express | could be a list! | `[].concat(req.query.tag ?? [])` |
+| Go | `r.URL.Query().Get("tag")` | `r.URL.Query()["tag"]` |
+| FastAPI | `tag: str` | `tag: Annotated[list[str], Query()]` |
+| Spring | `@RequestParam String tag` | `@RequestParam List<String> tag` |
+| ASP.NET | `string tag` | `string[] tag` |
 
-Handlers stay readable if parsing happens once, up front:
+In the last three, you write the type down, and the check happens automatically: `limit: int` with `?limit=abc` is an error of the client at once. In Express, it's your job.
 
-```js
-const LIMITS = { page: [1, 10_000], limit: [1, 100] };
-
-app.get('/items', async (req, res) => {
-  const { page, limit } = coercePagination(req.query);   // throws 400 on garbage
-  res.json(await db.items.list({ page, limit }));
-});
-```
-
-Or with a schema library — `zod` in particular maps cleanly because query values
-are strings:
-
-```js
-import { z } from 'zod';
-
-const ListQuery = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-  sort: z.enum(['name', 'createdAt', 'id']).default('id'),
-  q: z.string().max(200).optional(),
-});
-
-app.get('/items', (req, res) => {
-  const parsed = ListQuery.safeParse(req.query);
-  if (!parsed.success) return res.status(400).json({ errors: parsed.error.issues });
-  res.json(parsed.data);      // numbers, defaults, allowlisted values
-});
-```
-
-`z.coerce` is the key: it converts `"20"` → `20` and rejects `"abc"`. This is the
-one place where a schema library clearly beats hand-written checks.
-
-## 5. Arrays, repeated keys, and CSV
+## Cheat sheet
 
 ```
-?tag=a&tag=b        → ['a','b']       (works with both parsers)
-?tag=a,b            → 'a,b'           (a string — split it yourself)
-?tag[]=a&tag[]=b    → {'tag[]': [...]}  (simple) / { tag: [...] } (extended)
+always text, or a list of texts. Never a number
+[].concat(v ?? [])               always a list
+Math.min(Math.max(n || 20, 1), 100)
+sort                             only from a list of allowed names
+unknown filter                   400, not silently ignored
+z.coerce.boolean()               "false" becomes true!
+req.query = …                    not possible in Express 5
+curl "…?a=1&b=2"                 with quotation marks
 ```
 
-Accept both forms if your clients are inconsistent:
+---
 
-```js
-function tagsFrom(query) {
-  const raw = query.tag ?? query['tag[]'];
-  if (raw === undefined) return [];
-  const list = Array.isArray(raw) ? raw : String(raw).split(',');
-  return list.map((t) => t.trim()).filter(Boolean);
-}
-```
-
-## 6. `req.query` vs the rest of the URL
-
-```js
-app.get('/search', (req, res) => {
-  res.json({
-    path: req.path,                 // '/search'
-    originalUrl: req.originalUrl,   // '/search?q=ada'
-    query: req.query,               // { q: 'ada' }
-    raw: req.url,                   // '/search?q=ada'
-  });
-});
-```
-
-Inside a mounted router `req.path` is the remainder and `req.baseUrl` is the
-prefix — but `req.query` is always the full query string. There's no per-router
-partition of the query.
-
-## 7. Caching and CDNs — why query strings matter
-
-A URL with a query string is a **different resource** to browsers and (when
-configured) to CDNs, but many caches ignore queries by default. Consequences:
-
-- `GET /items?page=2` may be served from a cache that only keys on `/items`.
-- Marketing params (`?utm_source=…`) fragment your cache and Google's indexing.
-- If a response varies by query, say so:
-  `res.set('Cache-Control', 'public, max-age=60')` plus
-  `res.set('Vary', 'Accept-Encoding')` as appropriate — and don't cache
-  authenticated responses at all (`Cache-Control: private, no-store`).
-
-## 8. Pitfalls
-
-- **Assuming a string.** `?tag=a&tag=b` gives an array; `.toLowerCase()` crashes.
-- **Assuming a nested object (Express 4 habit).** In v5 `req.query.filter` is
-  `undefined` unless you set the parser to `extended`.
-- **`Number()` without bounds.** `?limit=999999` or `?page=-1` reaches your DB.
-- **Interpolating `sort`/`order` into SQL.** Allowlist them.
-- **Trusting `q` blindly.** It goes into `LIKE` patterns, log lines, and sometimes
-  HTML — escape per destination.
-- **Prototype pollution with `extended`.** `?__proto__[admin]=true` has historically
-  poisoned objects; another reason to prefer `simple`.
-- **curl returning nothing** for `?a[b]=1` — you forgot `-g`.
-- **Using query params for resource identity** (`/users?id=7`) — breaks caching and
-  reads badly; put it in the path.
-
-## 9. Cheat sheet
-
-```js
-req.query                       // {} when absent, strings when present
-req.query.a                     // '1'
-req.query.a                     // ['1','2','3'] when repeated
-const asArray = (v) => v === undefined ? [] : [].concat(v);
-
-app.set('query parser', 'extended');   // v4-style nesting (opt-in)
-
-Number(req.query.limit) || 20
-Math.min(Number(req.query.limit) || 20, 100)
-['id','name'].includes(req.query.sort) ? req.query.sort : 'id'
-z.coerce.number().int().min(1).max(100)
-```
-
-```
-params → select the resource      /users/7
-query  → modify the response      /users?role=admin&sort=name
-body   → the payload              { "name": "Ada" }
-
-curl gotcha: use -g for ?a[b]=1
-```
+[← 02. Parts of the address](./02-route-parameters.md) · [10 index](./README.md) · **Next:** [04. The body](./04-request-body.md) →

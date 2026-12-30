@@ -1,81 +1,53 @@
 # Express
 
-Notes on Express — the framework layer on top of
-[`node:http`](../Foundations/07-builtin-node-modules/03-http.md). Everything here
-assumes you've seen the raw HTTP server first; Express is a thin, opinionated
-layer over exactly that.
+> You've built a server with nothing but Node. It worked, and it was a lot of work: splitting addresses, collecting bodies, thinking of every mistake. Express does this part for you, so that you can take care of your own problem.
 
-These live outside [Foundations/](../Foundations/) because that folder is
-deliberately framework-free — its own README says so. Express topics get their own
-numbered folders here, the same way the language topics live under
-[JavaScript/](../JavaScript/).
+## Topics
 
-## Index
+| # | Topic | The question behind it |
+|---|---|---|
+| 10 | [Routing](./10-routing/) | which code answers which address? |
+| 11 | [Middleware](./11-middleware/) | what should happen before and after it, every time? |
+| 12 | [Designing an API](./12-restful-api-design/) | how do I build something that others understand without asking? |
+| 13 | [Calling and debugging it](./13-calling-and-debugging-your-api/) | why doesn't it work? |
+| 16 | [Connecting a database](./16-database-to-express/) | where does which code belong? (After [the databases](../Database/)) |
 
-| # | Topic | Notes |
-|---|-------|-------|
-| 10 | Routing | [10-routing/](./10-routing/) |
-| 11 | Middleware | [11-middleware/](./11-middleware/) |
-| 12 | RESTful API Design | [12-restful-api-design/](./12-restful-api-design/) |
-| 13 | Calling and Debugging Your API | [13-calling-and-debugging-your-api/](./13-calling-and-debugging-your-api/) |
-| 16 | Connecting Database to Express | [16-database-to-express/](./16-database-to-express/) |
+After topic 13, have a look at [one API in five languages](../Languages/18-one-api-five-languages/). You'll notice how much is the same everywhere.
 
-## Version note
+## What Express is
 
-npm installs **Express 5.x** by default now (5.3.0 when these notes were written).
-The router was rewritten between 4 and 5, and three changes break nearly every
-tutorial still online:
+```mermaid
+flowchart LR
+  c["request"] --> h["node:http<br/>reads bytes"] --> m["middleware<br/>body, login"] --> r["routing<br/>who's it for?"] --> y["<b>your code</b>"]
+  class y good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+```
+
+It gives you addresses with placeholders (`/users/:id`), read bodies, a chain of steps, and short commands for answers.
+
+It does **not** give you: a database, login, checked input, settings, tests. You choose these yourself. That's freedom, and it's the reason why no two Express projects look the same. In Spring, ASP.NET or Django, more has been decided for you.
+
+## ⚠️ Express 5 isn't Express 4
+
+If you copy something from an older tutorial, it may not even start:
 
 | | Express 4 | Express 5 |
 |---|---|---|
-| Wildcards | `'*'`, `'/files/*'` | `'/*splat'`, `'/files/*splat'` (named) |
-| Optional params | `'/:id?'` | `'{/:id}'` |
-| Inline regex | `'/:id(\\d+)'` | not supported — validate in the handler |
-| `req.body` with no parser | `{}` | `undefined` |
-| `req.query` default parser | `extended` (`qs`, nested) | `simple` (flat keys) |
-| Async errors | must be caught | forwarded to error middleware automatically |
+| Everything below an address | `/files/*` | `/files/*path` |
+| Optional part | `/tasks/:id?` | `/tasks{/:id}` |
+| Only digits | `/tasks/:id(\\d+)` | gone. Check it in your code |
+| No body sent | `req.body` is `{}` | `req.body` is `undefined` |
+| `?filter[name]=x` | an object | a key called `"filter[name]"` |
+| Changing `req.query` | works | throws an error |
+| Error in an `async` function | the request hangs | goes to your [error handler](./11-middleware/07-error-handling-middleware.md) |
+| Port is taken | the program crashes | your `listen` function is called **with the error** |
 
-The first three **throw at startup** with messages like
-`Missing parameter name at index 1: *`. See
-[10-routing/README.md](./10-routing/README.md) for the full table.
+The first three stop the program at the start, with a message like `Missing parameter name at index 8: /files/*`. The others are quiet. The last one is the sneakiest: [note 10/06](./10-routing/06-express-router.md#4-the-start-that-lies).
 
-## Why Express at all
+## Is Express still a good choice?
 
-```js
-// node:http — routing is manual
-const server = http.createServer((req, res) => {
-  if (req.method === 'GET' && req.url === '/users') { /* ... */ }
-  else if (req.method === 'POST' && req.url.startsWith('/users/')) {
-    const id = req.url.split('/')[2];                    // and the query string…
-  }
-});
-```
+For learning: yes. It's small, it's everywhere, and what you learn here is true for all others. For a new project, also look at **Fastify** (checks input and is faster) and **Hono** (small, also runs at the edge). NestJS gives you a fixed structure, like Spring. The knowledge from topics 10 to 13 works in all of them.
 
-```js
-// express — the same thing, plus the 20 edge cases you'd get wrong
-app.get('/users', listUsers);
-app.post('/users/:id', updateUser);
-```
+---
 
-What you're actually buying:
-
-- path matching with parameters (`req.params`)
-- parsed query strings and bodies
-- a middleware chain (auth → validation → handler → error handler)
-- `res.json()`, `res.status()`, `res.sendFile()`, `res.redirect()`
-- routers, so a big app can be split into files
-
-What you're **not** buying: an ORM, validation, auth, config, or a test runner.
-Express is deliberately small — that's the point, and it's why the ecosystem is
-middleware-shaped.
-
-## Prerequisites
-
-- [HTTP and status codes](../Foundations/01-how-the-internet-works/) — methods,
-  status codes, headers, request/response cycle.
-- [The `http` module](../Foundations/07-builtin-node-modules/03-http.md) — what
-  Express wraps; worth writing one server by hand first.
-- [async JavaScript](../JavaScript/06-async-javascript/) — handlers are async, and
-  Express 5 finally handles rejected promises for you.
-- [npm](../npm/) and [essential dev tools](../Foundations/09-essential-dev-tools/) —
-  `npm i express`, `npm run dev`, lint/format while you iterate.
+[← Roadmap](../ROADMAP.md) · [Start page](../README.md) · **Next:** [10. Routing](./10-routing/) →

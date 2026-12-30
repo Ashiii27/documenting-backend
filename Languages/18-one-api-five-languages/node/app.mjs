@@ -92,4 +92,7 @@ app.use((err, req, res, next) => {
 });
 
 const port = Number(process.env.PORT ?? 3000);
-app.listen(port, () => console.log(`listening on http://localhost:${port}`));
+app.listen(port, (err) => {
+  if (err) throw err; // Express 5 calls this even if the port was taken
+  console.log(`listening on http://localhost:${port}`);
+});

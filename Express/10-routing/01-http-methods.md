@@ -1,294 +1,133 @@
 # HTTP Methods (GET, POST, PUT, PATCH, DELETE)
 
-Express exposes one method per HTTP verb, and the method is part of the route
-match. `GET /items` and `POST /items` are **different routes** that happen to share
-a path.
+> A search robot visits your website and follows every link, as robots do. One of these links is `GET /tasks/7/delete`. In the evening, your list is empty.
+
+**New to this?** Read sections 1 to 4.
+
+## 1. The verbs
+
+The address says **what** it's about, the method what should **happen** to it:
 
 ```js
-app.get('/items',    getItems);
-app.post('/items',   createItem);
-app.put('/items/:id', replaceItem);
-app.patch('/items/:id', updateItem);
-app.delete('/items/:id', deleteItem);
+app.get('/tasks', list);            // show me
+app.post('/tasks', create);         // here's a new one
+app.get('/tasks/:id', show);
+app.patch('/tasks/:id', change);    // change a part
+app.put('/tasks/:id', replace);     // replace all of it
+app.delete('/tasks/:id', remove);   // away with it
 ```
 
-> Verified on Express 5.3.0 / Node v22.22.3.
+`GET /tasks` and `POST /tasks` are two different routes, though the address is the same.
 
-## 1. The verbs, and what they promise
+## 2. Two questions behind it
 
-| Method | Purpose | Body? | Safe | Idempotent | Typical success |
-|---|---|---|---|---|---|
-| `GET` | read | no | ✅ | ✅ | `200` |
-| `POST` | create / non-idempotent action | yes | ❌ | ❌ | `201` (+ `Location`) |
-| `PUT` | **replace** the whole resource | yes | ❌ | ✅ | `200` / `204` |
-| `PATCH` | **partially** update | yes | ❌ | usually | `200` |
-| `DELETE` | remove | no | ❌ | ✅ | `204` |
-| `HEAD` | like GET, no body | — | ✅ | ✅ | `200`, empty |
-| `OPTIONS` | what's allowed here | — | ✅ | ✅ | `204` + `Allow` |
+They sound like theory, but whole systems depend on them:
 
-**Safe** = no side effects (caches and crawlers may call it freely).
-**Idempotent** = calling it twice leaves the same state as calling it once. That's
-what makes network retries safe, and it's why "retry the POST" is a bug while
-"retry the PUT" is routine.
+- **Safe:** does it change nothing? Then robots, caches and browsers may call it whenever they like. Browsers sometimes load links **before** you click.
+- **Repeatable** (the word is *idempotent*): is the result the same if it arrives twice? Then it can be sent again without fear if the connection breaks.
 
-### PUT vs PATCH — the distinction that actually matters
+| | Safe | Repeatable | For |
+|---|---|---|---|
+| `GET` | ✅ | ✅ | reading |
+| `PUT` | | ✅ | "it should look like this". Twice is the same as once |
+| `DELETE` | | ✅ | gone is gone. The second answer may be a 404, but nothing else is destroyed |
+| `PATCH` | | it depends | `{"done": true}` yes. `{"add": 5}` no |
+| `POST` | | **no** | creating, paying, sending |
 
-```
-PUT   /users/7   {"name":"Ada","email":"ada@x.io"}    full replacement
-                 → omitted fields are cleared/reset
+A lift button and a doorbell: pressing the lift button twice changes nothing. Ringing twice is ringing twice.
 
-PATCH /users/7   {"email":"ada@new.io"}                partial update
-                 → only the listed fields change
-```
-
-If your `PUT` handler does `{...existing, ...req.body}`, you've implemented PATCH
-and called it PUT. Pick one and be consistent: **PUT replaces, PATCH merges.**
-
-```js
-// PATCH: merge
-app.patch('/users/:id', async (req, res) => {
-  const updated = await db.users.update(req.params.id, req.body);   // partial
-  res.json(updated);
-});
-
-// PUT: replace
-app.put('/users/:id', async (req, res) => {
-  const { name, email } = req.body;
-  if (!name || !email) return res.status(400).json({ error: 'name and email are required' });
-  const replaced = await db.users.replace(req.params.id, { name, email });
-  res.json(replaced);
-});
+```mermaid
+flowchart LR
+  c["client sends,<br/>no answer comes"] --> q{{"did it arrive?<br/>nobody knows"}}
+  q -->|"GET, PUT, DELETE"| a["send it again"]
+  q -->|"POST"| b["again? Then maybe<br/>paid twice"]
+  class a good
+  class b bad
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
 ```
 
-## 2. Method matching is exact — unmatched verbs are 404
+Proxies and libraries know this table and send `GET` again by themselves. So the rule is: **never change anything in a GET.** And how do you make a `POST` repeatable? With an [idempotency key](../../Production/25-reliability/03-idempotency.md).
 
-A route registered for `GET` and `POST` does not answer `PUT`. Verified:
+## 3. PUT or PATCH?
 
-```console
-GET     /items -> 200
-POST    /items -> 201
-PUT     /items -> 404
-PATCH   /items -> 404
-DELETE  /items -> 404
-OPTIONS /items -> 404
-```
+The task is `{"title": "buy tea", "done": false}`. A client sends `{"done": true}`:
 
-Note the last four: Express does **not** return `405 Method Not Allowed` for a path
-it knows about with a verb it doesn't handle. It falls through to your 404
-handler — or, with no handler at all, the default:
-
-```console
-$ curl -s http://localhost:3474/nope
-<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="utf-8"><title>Error</title></head>
-<body>
-<pre>Cannot GET /nope</pre>
-</body>
-</html>
-```
-
-If `405` matters for your API (it does for anything documented as REST), you have
-to compute it yourself:
-
-```js
-const allowed = { '/items': ['GET', 'POST'], '/items/:id': ['GET', 'PUT', 'PATCH', 'DELETE'] };
-```
-
-…or simply accept 404. Most APIs do. The HTTP spec says 404 is a legitimate answer
-when you don't want to reveal which methods exist.
-
-## 3. `app.all()` — every verb, one handler
-
-```js
-app.all('/any', (req, res) => res.json({ method: req.method }));
-```
-
-```console
-GET     /any -> {"method":"GET","note":"app.all handles everything"}
-POST    /any -> {"method":"POST",...}
-PUT     /any -> {"method":"PUT",...}
-PATCH   /any -> {"method":"PATCH",...}
-DELETE  /any -> {"method":"DELETE",...}
-```
-
-Real uses: mounting shared middleware for one path without repeating it —
-
-```js
-app.all('/admin/*splat', requireAdmin);      // auth for every /admin route
-```
-
-(`*splat` — not `*` — because this is Express 5. See
-[02-route-parameters.md](./02-route-parameters.md).)
-
-## 4. HEAD is free, OPTIONS is automatic
-
-Register a `GET` and you get `HEAD` for nothing: same headers, no body. Verified:
-
-```console
-$ curl -I http://localhost:3471/items
-HTTP/1.1 200 OK
-status=200 size=0
-```
-
-`OPTIONS` is answered by the router when the path exists — no handler needed:
-
-```console
-$ curl -i -X OPTIONS http://localhost:3472/items
-HTTP/1.1 200 OK
-Allow: GET, HEAD, POST
-```
-
-`Allow: GET, HEAD, POST` is generated from the registered routes (note `HEAD` is
-listed because it's implied by `GET`). This is used by CORS preflight requests —
-which is why **CORS breaks the moment you add a catch-all**:
-
-```js
-app.use((req, res) => res.status(404).json({ error: 'not found' }));   // ← runs first for OPTIONS
-```
-
-Verified: with that 404 middleware at the end, `OPTIONS /items` returns **404**, not
-the `Allow` header. If you need preflight to work, either let a CORS middleware
-handle `OPTIONS` before the catch-all, or add:
-
-```js
-app.options('/*splat', cors());       // respond to every preflight explicitly
-```
-
-## 5. Status codes: pick them deliberately
-
-| Situation | Code |
+| | Result |
 |---|---|
-| GET found | `200` |
-| POST created | `201` + `Location: /items/42` |
-| PATCH/PUT updated, returning the row | `200` |
-| PATCH/PUT/DELETE done, nothing to return | `204` (no body) |
-| Validation failed / malformed input | `400` (or `422`) |
-| Not authenticated | `401` |
-| Authenticated, not allowed | `403` |
-| Unknown resource id | `404` |
-| Wrong method on a known path | `405` (optional, see above) |
-| Payload too large | `413` |
-| Unexpected server fault | `500` |
+| `PATCH` | `{"title": "buy tea", "done": true}` |
+| `PUT` | the title is missing: 400. `PUT` replaces **everything** |
 
-```js
-app.post('/items', async (req, res) => {
-  const item = await db.items.create(req.body);
-  res.status(201).location(`/items/${item.id}`).json(item);
-});
+Many write `PUT` and mean `PATCH`. If you're unsure, take `PATCH`: it's nearly always what a client wants. You don't have to offer both.
 
-app.delete('/items/:id', async (req, res) => {
-  const removed = await db.items.delete(req.params.id);
-  if (!removed) return res.status(404).json({ error: 'not found' });
-  res.status(204).end();                  // no body allowed with 204
-});
+## 4. Which number do I answer with?
+
+| | |
+|---|---|
+| found, changed | `200` and the thing |
+| created | `201`, the thing, and `Location: /tasks/3` |
+| deleted | `204`, with no body: `res.status(204).end()` |
+| nonsense was sent | `400` |
+| doesn't exist | `404` |
+| the address exists, but not with this method | `405` |
+
+More in [topic 12](../12-restful-api-design/04-proper-status-codes.md). One trap right now: `res.send(404)` doesn't send a 404, but **200 with the text "404"**. I tried it. The right way is `res.status(404)` or `res.sendStatus(404)`.
+
+## 5. What Express does without being asked
+
+**`HEAD`** is `GET` without the body. Express takes your `GET` route for it:
+
+```console
+$ curl -I http://localhost:3000/tasks
+HTTP/1.1 200 OK
 ```
 
-`res.status(204).json({...})` sends a body that clients may discard — always `.end()`
-on 204.
+⚠️ And it really **runs** your function. I had a counter in it, and after `GET`, `HEAD`, `GET` it was at 3. So don't count your visitors there.
 
-## 6. What browsers can actually send
+**`OPTIONS`** asks what's possible. Express answers `Allow: GET, HEAD, POST` from the list of your routes. But if you have a 404 function at the end that takes everything (and you should have one), it's quicker, and the answer is 404. That matters if a website at another address uses your API: the browser asks with `OPTIONS` first. The solution is the [`cors` package](../../Security/20-api-security/03-the-browsers-rules.md), before all routes.
 
-HTML `<form>` supports only **GET** and **POST**. No `<form method="put">`. So
-browser-facing apps in a REST API need one of:
+**An unknown method** gives a 404, not a 405. [Note 5](./05-route-chaining.md) shows how you get 405.
 
-- a hidden `_method` field plus
-  [`method-override`](https://expressjs.com/en/resources/middleware/method-override.html):
+## 6. What if my search is too long for an address? (For later)
 
-  ```js
-  app.use(require('method-override')('_method'));
-  // <input type="hidden" name="_method" value="DELETE">  → now routes as DELETE
-  ```
+Addresses are cut off by some servers from 8 KB on, and they end up in logs, along with everything in them. Up to now, people have used `POST /search` for this. But then nobody can see that it only reads.
 
-- or `fetch()` from JavaScript, which can send anything:
-
-  ```js
-  await fetch('/items/7', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email }) });
-  ```
-
-Pure JSON APIs (mobile apps, other services) don't have this problem — only
-server-rendered forms do.
-
-## 7. Anatomy of a full CRUD resource
+Since June 2026, there's a method for it: **`QUERY`** ([RFC 10008](https://www.rfc-editor.org/info/rfc10008)). It has a body like `POST`, but is safe and repeatable like `GET`. Express 5 knows it already:
 
 ```js
-const router = require('express').Router();
-
-const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-
-router.get('/', wrap(async (req, res) => {
-  res.json(await db.items.list(req.query));
-}));
-
-router.get('/:id', wrap(async (req, res) => {
-  const item = await db.items.find(req.params.id);
-  if (!item) return res.status(404).json({ error: 'not found' });
-  res.json(item);
-}));
-
-router.post('/', wrap(async (req, res) => {
-  const item = await db.items.create(req.body);
-  res.status(201).location(`/items/${item.id}`).json(item);
-}));
-
-router.put('/:id', wrap(async (req, res) => {
-  const item = await db.items.replace(req.params.id, req.body);
-  if (!item) return res.status(404).json({ error: 'not found' });
-  res.json(item);
-}));
-
-router.patch('/:id', wrap(async (req, res) => {
-  const item = await db.items.update(req.params.id, req.body);
-  if (!item) return res.status(404).json({ error: 'not found' });
-  res.json(item);
-}));
-
-router.delete('/:id', wrap(async (req, res) => {
-  const ok = await db.items.delete(req.params.id);
-  if (!ok) return res.status(404).json({ error: 'not found' });
-  res.status(204).end();
-}));
-
-module.exports = router;
+app.query('/tasks', (req, res) => res.json(search(req.body)));
 ```
 
-That's five routes, one path family, and it belongs in its own file — see
-[06-express-router.md](./06-express-router.md).
+It worked in my test. But proxies, firewalls and clients must know it as well. For a public API, `POST /search` is still the safer choice.
 
-## 8. Pitfalls
+## In your language
 
-- **Using POST for everything.** It works, and it costs you caching, retries, and
-  any chance of a predictable API.
-- **`PUT` implemented as a merge.** Then PATCH is redundant and clients can't clear
-  a field.
-- **`DELETE` returning a body with `204`.** Some HTTP clients truncate or error on
-  this. Use `200` with a body, or `204` with none.
-- **Expecting `405`.** You get `404` unless you implement it.
-- **CORS preflight dying after adding a catch-all 404** — the catch-all shadows the
-  automatic `OPTIONS` handler.
-- **`app.all('*', ...)`** — throws in Express 5; use `app.all('/*splat', ...)`.
-- **Assuming `req.method` is one of five.** `HEAD`, `OPTIONS`, and custom verbs
-  exist; don't write `if (method === 'POST') else (GET)` logic on it.
+| | A route | Unknown method |
+|---|---|---|
+| Express | `app.get('/tasks', f)` | 404 |
+| FastAPI | `@app.get("/tasks")` | 405 |
+| Go | `mux.HandleFunc("GET /tasks", f)` | 405 |
+| Spring | `@GetMapping("/tasks")` | 405 |
+| ASP.NET | `app.MapGet("/tasks", f)` | 405 |
 
-## 9. Cheat sheet
+(Run in all but Spring.) Express is the only one here that doesn't tell you.
 
-```js
-app.get(path, handler)        // read
-app.post(path, handler)       // create
-app.put(path, handler)        // replace
-app.patch(path, handler)      // partial update
-app.delete(path, handler)     // remove
-app.all(path, handler)        // any verb (middleware, auth)
+⚠️ In Go, `mux.HandleFunc("/tasks", f)` without a method means **all** methods.
 
-app.options('/*splat', cors())   // explicit preflight
-app.use(cors())                  // usually the right answer instead
+## Cheat sheet
 
-res.status(201).location('/items/1').json(item)
+```
+GET      read. Never change anything!
+POST     create, trigger. Not repeatable
+PATCH    change a part
+PUT      replace all of it
+DELETE   remove
+res.status(201).location('/tasks/3').json(task)
 res.status(204).end()
+res.send(404)          wrong: 200 with the text "404"
+HEAD                   runs your GET function
 ```
 
-```
-Invariant verbs:  GET, HEAD, OPTIONS (safe)
-Idempotent:       GET, HEAD, PUT, DELETE, OPTIONS
-State-changing:   POST, PUT, PATCH, DELETE
-```
+---
+
+[← 10 index](./README.md) · **Next:** [02. Parts of the address](./02-route-parameters.md) →

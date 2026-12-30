@@ -1,306 +1,162 @@
 # Request body (`req.body`)
 
-`req.body` is **not** parsed for you. Express hands you a raw stream, and until a
-body-parsing middleware consumes it, `req.body` is `undefined`.
+> Somebody changes their name. They send `{"name": "Ada", "isAdmin": true}`. You store what has arrived. Congratulations, you have a new administrator.
+
+**New to this?** Read sections 1 to 4.
+
+## 1. Why is it `undefined`?
+
+The question that every beginner asks. The body arrives in pieces, after the headers, and somebody has to collect it and make an object of it. Express only does that if you say so:
 
 ```js
-app.use(express.json());          // ← without this line, req.body is undefined
-app.post('/echo', (req, res) => res.json({ body: req.body }));
+app.use(express.json());        // before the routes!
+app.post('/tasks', create);
 ```
 
-> Verified on Express 5.3.0 / Node v22.22.3. The 400/413 responses quoted below are
-> the actual default error pages.
+If it's still `undefined`, it's one of these four:
 
-## 1. The one-line setup
+```mermaid
+flowchart TB
+  a{{"express.json()<br/>is there?"}} -->|"no"| a1["add it"]
+  a -->|"yes"| b{{"above<br/>the route?"}}
+  b -->|"no"| b1["move it up"]
+  b -->|"yes"| c{{"Content-Type:<br/>application/json?"}}
+  c -->|"no"| c1["the client must send it"]
+  c -->|"yes"| d["the body was empty"]
+```
+
+The third is the most common. `curl -d '{…}'` says that it's sending a **form**, unless you add `-H 'content-type: application/json'`. And `fetch` says "text".
+
+With an empty body, you get `undefined` or `{}`, depending on the client. So check for both.
+
+⚠️ `const { title } = req.body` crashes with `undefined`, and the client gets a 500, although it was **their** mistake. In Express 4 it was `{}`, and that's why old code does this without a check.
+
+## 2. Never store what arrives
 
 ```js
-const express = require('express');
-const app = express();
+Object.assign(user, req.body);                       // ❌
+await db.users.update(id, req.body);                 // ❌
 
-app.use(express.json());                                  // application/json
-app.use(express.urlencoded({ extended: false }));         // HTML forms
+const { name, email } = req.body;                    // ✅ only what's allowed
+await db.users.update(id, { name, email });
 ```
 
-`express.json`, `express.urlencoded`, `express.raw`, and `express.text` are
-re-exports of `body-parser` — bundled since Express 4.16, so **you don't install
-anything extra**. Older tutorials that say `npm i body-parser` are pre-2018.
+This is called **mass assignment**. In 2012, somebody used it to get write access to other people's projects at GitHub. The website never showed a field for it. That doesn't matter: anyone can send anything.
 
-Order matters: parsers must be registered **before** the routes that read the body.
+In the [example](./examples/tasks.mjs), I tried it with `{"title":"wash cup","isAdmin":true,"id":99}`:
 
-## 2. Without the parser: `undefined`, not `{}`
-
-This is the Express 5 behaviour change that quietly breaks v4 code:
-
-```console
-json body        -> {"body":{"user":{"name":"ada"},"tags":[1,2]},"typeof":"object"}
-empty body       -> {"typeof":"undefined"}
-no content-type  -> {"typeof":"undefined"}
-form-urlencoded  -> {"typeof":"undefined"}
+```
+{"id":2,"done":false,"title":"wash cup"}
 ```
 
-Three separate conditions all have to line up:
+Neither the `id` nor `isAdmin` came through.
 
-1. **A parser is mounted** (`express.json()`).
-2. **The request has a matching `Content-Type`** — `application/json`, optionally
-   with `charset=utf-8`. A `POST` with no content type or `text/plain` is ignored.
-3. **The body is non-empty.** With `Content-Type: application/json` and zero bytes,
-   `req.body` is `undefined` in Express 5.
+## 3. Check it
 
-So defensive code looks like:
+`express.json()` only guarantees that it's **valid JSON**. Not that `title` is there, or that it's a text. So describe what you expect:
 
 ```js
-app.post('/echo', (req, res) => {
-  const body = req.body ?? {};         // ← v4 habit: assume {}
-  res.json({ body });
+import { z } from 'zod';
+
+const NewTask = z.object({
+  title: z.string().trim().min(1).max(200),
+  done: z.boolean().default(false),
+});
+
+app.post('/tasks', (req, res) => {
+  const result = NewTask.safeParse(req.body);
+  if (!result.success) return res.status(400).json({ error: result.error.issues });
+  const task = store.create(result.data);      // only title and done, whatever was sent
+  res.status(201).location(`/tasks/${task.id}`).json(task);
 });
 ```
 
-Or validate strictly, which is better:
+`z.object` throws away everything that it doesn't know. This closes the hole from section 2 as well. More in [topic 16](../16-database-to-express/04-data-validation-zod-joi.md).
+
+**Set a maximum for every text.** Otherwise, somebody stores 90 KB in "name", and each list that shows it becomes slow.
+
+## 4. Errors before your function
+
+Broken JSON never gets to you. Express answers itself, and with a web page:
+
+```
+<pre>SyntaxError: Unexpected end of JSON input<br> at JSON.parse …
+```
+
+With file names from your server in it, as long as `NODE_ENV` isn't `production`. For an API, you want JSON:
 
 ```js
-if (req.body === undefined) return res.status(400).json({ error: 'expected a JSON body' });
-```
-
-`typeof req.body === 'object'` is true for arrays and `null` as well — the guard that
-actually means "usable JSON object" is:
-
-```js
-const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-```
-
-## 3. JSON
-
-```js
-app.use(express.json());
-```
-
-```console
-$ curl -X POST -H 'content-type: application/json' \
-       -d '{"user":{"name":"ada"},"tags":[1,2]}' http://localhost:3471/echo
-{"body":{"user":{"name":"ada"},"tags":[1,2]},"typeof":"object"}
-```
-
-Nested objects and arrays come back as real JS values — JSON is a type-preserving
-format, so unlike query strings you get numbers and booleans for free.
-
-### Options you'll actually use
-
-```js
-app.use(
-  express.json({
-    limit: '1mb',                              // default 100kb — verified
-    strict: true,                              // only arrays/objects at the top level
-    type: ['application/json', 'application/vnd.api+json'],
-    verify: (req, res, buf) => {               // raw Buffer, for signature checks
-      req.rawBody = buf;
-    },
-  }),
-);
-```
-
-| Option | Default | Why change it |
-|---|---|---|
-| `limit` | `100kb` | uploads / batch endpoints need more; **keep it small elsewhere** |
-| `strict` | `true` | `false` accepts primitives (`"hello"`, `42`) as the whole body |
-| `type` | `application/json` | accept vendor media types (verified working) |
-| `inflate` | `true` | set `false` to reject compressed bodies |
-| `verify` | – | capture the raw bytes for HMAC/webhook verification |
-
-The default limit is real — verified: a **150 KB** JSON body gets `413`, a 90 KB one
-is accepted, and the error carries `limit: 102400`.
-
-```console
-$ curl -o /dev/null -w "%{http_code}" -X POST -H 'content-type: application/json' --data-binary @huge.json http://localhost:3477/j
-413
-```
-
-## 4. HTML forms (`express.urlencoded`)
-
-```js
-app.use(express.urlencoded({ extended: false }));
-```
-
-```console
-$ curl -X POST -H 'content-type: application/x-www-form-urlencoded' -d 'a=1&b=2' http://localhost:3473/tasks
-{"verb":"POST","body":{"a":"1","b":"2"}}
-```
-
-Values are **strings** — forms don't have types. `extended` controls bracket syntax:
-
-```console
-flat   (extended: false)  a[b]=1&c=2  →  {"a[b]":"1","c":"2"}
-nested (extended: true )  a[b]=1&c=2  →  {"a":{"b":"1"},"c":"2"}
-```
-
-- `extended: false` uses Node's `querystring` — flat, no nesting, no
-  prototype-pollution surface. **Prefer it.**
-- `extended: true` uses `qs` — nested objects, needed for `user[address][city]`
-  style forms.
-
-Note this mirrors the `req.query` parser story in
-[03-query-strings.md](./03-query-strings.md): same trade-off, same advice.
-
-## 5. Non-JSON bodies
-
-```js
-app.use(express.text());                   // text/plain → string
-app.use(express.raw({ type: 'application/octet-stream' }));   // → Buffer
-```
-
-```console
-$ curl -X POST -H 'content-type: text/plain' -d 'raw text here' http://localhost:3477/text
-{"body":"raw text here","typeof":"string"}
-```
-
-Use `express.raw` for webhooks — Stripe, GitHub, and Slack sign the **raw bytes**,
-and `JSON.parse` → re-stringify would break the signature:
-
-```js
-app.post('/webhooks/stripe',
-  express.raw({ type: 'application/json' }),
-  (req, res) => {
-    const sig = req.get('stripe-signature');
-    const event = stripe.webhooks.constructEvent(req.body, sig, process.env.STRIPE_SECRET);
-    // req.body is a Buffer here
-    res.json({ received: true });
-  });
-```
-
-That's why a global `app.use(express.json())` before the webhook route is a bug: it
-consumes the stream first, and the route can't get the raw bytes back.
-
-## 6. When parsing fails
-
-Bad JSON doesn't reach your handler — `body-parser` throws, and because it's
-synchronous middleware the error goes to Express's error path. With no error
-handler, you get the default HTML page. Verified:
-
-```console
-$ curl -i -X POST -H 'content-type: application/json' -d '{"a":' http://localhost:3471/echo
-HTTP/1.1 400 Bad Request
-Content-Type: text/html; charset=utf-8
-
-<pre>SyntaxError: Unexpected end of JSON input<br> ...
-```
-
-And for an oversized body:
-
-```console
-status=413 type=text/html; charset=utf-8
-<pre>PayloadTooLargeError: request entity too large
-```
-
-The thrown error carries machine-readable fields:
-
-```
-{ statusCode: 400, type: 'entity.parse.failed', body: '{"a":' }
-{ status: 413, type: 'entity.too.large', limit: 1024, expected: 2008, length: 2008 }
-```
-
-So one error handler turns both into JSON for an API client:
-
-```js
-app.use((err, req, res, next) => {
-  if (err.type === 'entity.parse.failed') {
-    return res.status(400).json({ error: 'malformed JSON body' });
-  }
-  if (err.type === 'entity.too.large') {
-    return res.status(413).json({ error: 'payload too large' });
-  }
-  next(err);                       // anything else → the real handler
+app.use((err, req, res, next) => {              // four parameters, at the very end
+  const status = err.status ?? 500;
+  if (status >= 500) console.error(err);        // for us
+  res.status(status).json({ error: status < 500 ? 'that request makes no sense' : 'something went wrong' });
 });
 ```
 
-That's 8 lines and it replaces a 20-line HTML stack trace in your logs with a
-useful client error. Note `err.status`/`err.statusCode` is already set — use it
-rather than hardcoding 400.
+| | |
+|---|---|
+| broken JSON | 400 |
+| larger than allowed (100 KB by default) | 413 |
+| a strange character set | 415 |
+| only `5` or `null` as body | 400. At the top, only `{…}` and `[…]` are allowed |
 
-## 7. `req.body` is untrusted input
+[The whole story about errors](../11-middleware/07-error-handling-middleware.md).
 
-The parser guarantees *shape* (valid JSON, size within limit), nothing else. It
-will not stop:
+## 5. Size
 
-- **mass assignment**: `PATCH /users/7` with `{"role":"admin"}` — if you spread the
-  body into an update, you just privilege-escalated a user.
-
-  ```js
-  await db.users.update(id, req.body);                        // ❌ role, isAdmin, id…
-  const { name, email } = pick(req.body, ['name', 'email']);  // ✅ allowlist
-  await db.users.update(id, { name, email });
-  ```
-
-- **type confusion**: `{"id":"7"}` vs `{"id":7}`; `{"tags":"a"}` where you expect
-  an array.
-- **huge nesting / deep objects**: bounded by `limit` in bytes, not in depth.
-- **`__proto__` keys**: `JSON.parse` creates a real own property, so
-  `Object.assign(target, req.body)` can still poison things. Merge with an
-  allowlist, or use `Object.create(null)` targets.
-
-Validate at the boundary with a schema (zod/joi/ajv) and pass a typed object onward:
+100 KB is plenty for JSON. If one route needs more, allow it **there**:
 
 ```js
-const CreateUser = z.object({
-  name: z.string().min(1).max(100),
-  email: z.string().email(),
-  age: z.number().int().min(0).optional(),
-});
-
-app.post('/users', (req, res) => {
-  const parsed = CreateUser.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ errors: parsed.error.issues });
-  // parsed.data has exactly the declared fields — no extras
-});
+app.post('/import', express.json({ limit: '5mb' }), importTasks);
+app.use(express.json());       // for all others, below it
 ```
 
-Stripping unknown keys is the default in zod object schemas, which is precisely the
-mass-assignment defence.
+Why not 50 MB for everything? The whole body goes into memory, and is taken apart in one piece. During that time, [nobody else gets an answer](../../Foundations/04-nodejs-core/03-blocking-vs-non-blocking.md). Files don't belong into JSON at all, but [here](../../BeyondREST/26-realtime-webhooks-uploads/).
 
-## 8. Bodies on GET and DELETE
+## 6. Other formats (For later)
 
-`GET` and `HEAD` shouldn't have bodies — caches, proxies, and clients disagree about
-what to do with them, and `fetch()` refuses `GET` with a body outright. Put filters
-in the query string.
+| | |
+|---|---|
+| `express.urlencoded({ extended: false })` | HTML forms. All values are texts, a box that isn't ticked is missing |
+| `express.text()` | plain text |
+| `express.raw({ type: 'application/json' })` | the unchanged bytes |
+| forms with files | not included. [`busboy`, `multer`](../../BeyondREST/26-realtime-webhooks-uploads/) |
 
-`DELETE` *may* have a body in the spec, but support is patchy (`fetch` allows it,
-some proxies strip it). For bulk deletes prefer `POST /items/bulk-delete` or ids in
-the path/query.
+When do you need the unchanged bytes? For **webhooks**. Stripe or GitHub sign exactly what they send. If you parse it and turn it into JSON again, a space is different, and the signature is wrong. So this route has to be **above** `express.json()`. [An example](../../BeyondREST/26-realtime-webhooks-uploads/).
 
-## 9. Pitfalls
-
-- **`req.body` is `undefined`** → no parser mounted, wrong/missing `Content-Type`, or
-  an empty body (Express 5 doesn't default to `{}`).
-- **Parser mounted after the route** → the route sees `undefined`.
-- **`app.use(express.json())` before a webhook route** → the raw bytes are gone.
-- **Trusting `extended: true` on public forms** → nesting enables prototype
-  pollution tricks.
-- **`limit` left at default for an upload endpoint** → 413 at 100kb. Raise it
-  *there*, not globally.
-- **Spreading `req.body` into an ORM update** → mass assignment.
-- **Returning `err.message` to the client** → leaks internals; map error types to
-  statuses instead.
-- **Expecting numbers.** JSON preserves types; form-urlencoded does not. Two code
-  paths, one schema — coerce in the schema, not in twenty handlers.
-
-## 10. Cheat sheet
-
-```js
-app.use(express.json());                              // 100kb default
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: false }));     // HTML forms
-app.use(express.text());                              // text/plain → string
-app.use(express.raw({ type: 'application/json' }));   // webhooks → Buffer
-
-req.body                    // undefined if nothing matched
-req.body ?? {}
-req.is('application/json')  // did the client send JSON?
-
-// error mapping
-err.type === 'entity.parse.failed'  → 400
-err.type === 'entity.too.large'     → 413
-```
+## 7. Big numbers get broken (For later)
 
 ```
-body-parser is bundled with Express (≥4.16) — no extra install
-order: middleware → routes
-never: spread req.body into an update
+sent:     {"n": 12345678901234567890}
+arrived:  {"n": 12345678901234567000}
 ```
+
+No error! JavaScript can't store such large numbers exactly. That's why APIs send large ids as text: `"id": "12345678901234567890"`. And a date is also just a text in JSON: you have to turn it into a date yourself. [More about this](../../JavaScript/03-javascript-fundamentals/).
+
+## In your language
+
+| | Reading and checking |
+|---|---|
+| Express | `express.json()`, then zod |
+| Go | `json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in)`. ⚠️ No limit without `MaxBytesReader` |
+| FastAPI | `def create(task: NewTask)` with a Pydantic model |
+| Spring | `create(@Valid @RequestBody NewTask task)`. ⚠️ Without `@Valid`, your rules aren't checked |
+| ASP.NET | `(NewTask task) => …`, with checks since .NET 10 through `AddValidation()` |
+
+In all of them: use a **special type for the input**, and not your database class. Otherwise, you've got mass assignment again.
+
+## Cheat sheet
+
+```
+app.use(express.json())          above the routes
+undefined?                       parser? order? Content-Type? empty?
+const { a, b } = req.body        never the whole body into the database
+z.object({…}).safeParse(body)    checks, and throws away the rest
+max(200) for every text
+limit                            100 KB. More only for single routes
+express.raw                      for webhooks, above express.json
+```
+
+---
+
+[← 03. After the question mark](./03-query-strings.md) · [10 index](./README.md) · **Next:** [05. Several methods, one address](./05-route-chaining.md) →
