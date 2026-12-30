@@ -79,7 +79,7 @@ same moment, reproduce it, and fix it.
 
 | # | Topic | Status |
 |---|---|---|
-| 19 | Authentication and authorization | 🚧 |
+| 19 | [Authentication and Authorization](./Security/19-authentication-and-authorization/) | ✅ |
 | 20 | API security | 🚧 |
 | 21 | Testing | 🚧 |
 
@@ -150,7 +150,7 @@ come after, and where this course answers them.
 | What happens to running requests when you deploy? | 28 |
 | A popular cache key just expired. Why did the database fall over? | 23 |
 | The job ran twice. Was that a bug? | 24 |
-| How do you log a user out when the token is still valid? | 19 |
+| How do you log a user out when the token is still valid? | [19](./Security/19-authentication-and-authorization/03-staying-logged-in.md) |
 | Why is money stored as an integer and not a float? | [22](./Database/22-databases-in-depth/06-column-types-that-bite.md) |
 | Which time zone do you store? | [22](./Database/22-databases-in-depth/06-column-types-that-bite.md) |
 | How do you find one failed request among millions? | 29 |

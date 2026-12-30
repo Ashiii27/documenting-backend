@@ -97,6 +97,10 @@ note says that too.
   - [Databases in Depth](./Database/22-databases-in-depth/) — query plans and indexes,
     isolation levels, locks and deadlocks, connection pools, safe migrations, and column
     types that cause trouble later.
+- **[Security](./Security/)** — making an API safe to put on the internet.
+  - [Authentication and Authorization](./Security/19-authentication-and-authorization/) —
+    passwords, sessions and tokens, stolen tokens, ownership checks, logging in with
+    Google, and the reset and two-factor flows people forget.
 - **[Languages](./Languages/)** — the same ideas outside JavaScript.
   - [One API, Five Languages](./Languages/18-one-api-five-languages/) — one small API in
     Node.js, Python, Go, Java and C#, checked by one shared test.
