@@ -1,369 +1,229 @@
 # Async / Await
 
-`async`/`await` is **syntax over promises**, not a replacement for them. An
-`async` function always returns a promise; `await` is `.then` with better
-ergonomics and a real stack.
+> One cup is left. Ada and Bob click "buy" at the same moment. Both get a confirmation. And you thought: "JavaScript does only one thing at a time, so that can't happen."
+
+> **Verification:** [`one-after-the-other`](./examples/) was run in Node.js, Python and Go, and [`two-at-once.mjs`](./examples/two-at-once.mjs) in Node.js.
+
+**New to this?** Read sections 1 to 4.
+
+## 1. The two words
 
 ```js
-async function loadUser(id) {
-  const res = await fetch(`/users/${id}`);   // pauses THIS function
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();                          // returning a promise → adopted
+async function loadOrder(id) {
+  const text = await readFile(`orders/${id}.json`, 'utf8');
+  return JSON.parse(text);
 }
 ```
 
-## 1. What the keywords actually do
+**`await`**: wait here until it's finished, and give me the result. Meanwhile, others can go first.
 
-### `async` = "this function returns a promise"
-
-```js
-async function f() { return 42; }
-f() instanceof Promise;        // true
-
-async function g() { throw new Error('x'); }
-g().catch((e) => console.log(e.message));   // 'x' — throw becomes rejection
-```
-
-A `throw` inside an `async` function becomes a **rejected promise**, not a
-synchronous throw. That's why `try/catch` around the *call site* doesn't help
-unless you `await`.
-
-### `await` = "suspend here, resume as a microtask"
-
-`await` pauses only the **function**, never the thread. The event loop keeps
-running everything else.
-
-Verified:
+**`async`**: in this function I want to use `await`. And because of that, it always gives back a promise, even if you `return` a plain value. So whoever calls it needs `await` too:
 
 ```js
-async function f() { log('5. inside async before await'); await null; log('7. after await null'); }
-log('4. before calling f()');
-const p = f();
-log('6. f() returned (it was suspended)');
+const order = loadOrder(7);           // a promise
+order.name                            // undefined, and no error!
+const order = await loadOrder(7);     // ✅
 ```
 
-```
-4. before calling f()
-5. inside async before await
-6. f() returned (it was suspended)
-7. after await null
-```
+Especially mean: `if (isAdmin(user))` with an `async` function and without `await` is **always true**, because a promise is an object. That's a security hole made of five missing letters.
 
-Two facts from that output: the function body runs **synchronously** until the
-first `await`, and `f()` returns a pending promise at that point. `await null`
-(not even a promise) still yields — awaiting any value defers at least one
-microtask.
+In [modules](../../Foundations/05-nodejs-essentials/05-es-modules.md), you can also use `await` at the top, outside of any function.
 
-## 2. Error handling
+## 2. Errors are easy again
+
+`try`/`catch` works as it should:
 
 ```js
 try {
-  const user = await getUser(id);
-  const orders = await getOrders(user.id);
-  return { user, orders };
-} catch (err) {
-  logger.error({ err }, 'load failed');
-  throw err;                     // or return a safe default
-} finally {
-  span.end();                    // cleanup on every path
+  const order = await loadOrder(id);
+  await sendMail(order);
+} catch (error) {
+  console.error(error);
 }
 ```
 
-This is the biggest practical win over callbacks: **one `try` covers every
-`await` in it**, and each `await` rethrows into the same place.
-
-Two important asymmetries:
+⚠️ One detail. Inside of a `try`, write `return await`:
 
 ```js
-// ❌ try/catch does NOT catch this rejection — the promise is floating
-try {
-  getUser(id);            // missing await: nothing throws here
-} catch (e) { /* never runs */ }
+try { return save(order); } catch { … }           // ❌ the error isn't caught here
+try { return await save(order); } catch { … }     // ✅
+```
 
-// ✅
-try {
-  await getUser(id);
-} catch (e) { /* works */ }
+Without `await`, you hand the promise out, and leave the `try` before anything has happened. (Outside of a `try`, it doesn't matter.)
+
+## 3. ⚠️ One after the other, or all at once?
+
+```js
+const customer = await loadCustomer(id);     // 300 ms
+const orders = await loadOrders(id);         // 200 ms
+const weather = await loadWeather();         // 100 ms
+```
+
+It reads so nicely that you don't notice: each one waits for the one before. They have nothing to do with each other!
+
+```console
+$ node one-after-the-other.mjs
+one after the other  600 ms
+all at once          300 ms
+```
+
+```mermaid
+gantt
+  dateFormat x
+  axisFormat %L ms
+  section In a row
+  customer 300 :0, 300
+  orders 200   :300, 500
+  weather 100  :500, 600
+  section At once
+  customer 300 :0, 300
+  orders 200   :0, 200
+  weather 100  :0, 100
 ```
 
 ```js
-// ❌ awaiting a call inside a callback loses the outer try
-try {
-  items.forEach(async (i) => {
-    await save(i);        // rejection here is NOT caught by the outer try
-  });
-} catch (e) { /* won't see it */ }
+const [customer, orders, weather] = await Promise.all([
+  loadCustomer(id), loadOrders(id), loadWeather(),
+]);
 ```
 
-Rule: **`await` must be inside the `try`, and the `try` must be in the same
-function as the `await`.**
+The question to ask yourself: **"Does this line need the result of the line before?"** If not, do it at once. It's often the cheapest way to make an API twice as fast.
 
-## 3. Sequential vs parallel — the performance bug hiding in plain sight
+The same thing in [Python](./examples/one-after-the-other.py) (`asyncio.gather`) and [Go](./examples/one-after-the-other.go) (goroutines and a `WaitGroup`), with the same times.
+
+## 4. ⚠️ Loops
 
 ```js
-// ❌ 3 awaits = 3 x latency (~900ms if each is 300ms)
-const user = await getUser(id);
-const orders = await getOrders(id);
-const items = await getItems(id);
-
-// ✅ independent work in parallel (~300ms)
-const [user, orders, items] = await Promise.all([getUser(id), getOrders(id), getItems(id)]);
+orders.forEach(async (order) => { await save(order); });      // ❌
+console.log('all saved');                                      // no!
 ```
 
-The reason to be careful: sequential `await` is the **default text you'd write**,
-and it's correct but slower. Reviewing for "independent awaits" is one of the
-highest-value things you can do to a request handler.
+`forEach` doesn't know about promises. It starts everything, waits for nothing, and [an error ends your server](./02-promises.md).
 
 ```js
-// Sequential is REQUIRED when there's a data dependency
-const user = await getUser(id);
-const orders = await getOrders(user.id);        // needs user.id
-
-// …or when you must respect rate limits / a single connection
-for (const id of ids) await process(id);
+for (const order of orders) await save(order);                 // ✅ one after the other
+await Promise.all(orders.map((order) => save(order)));         // ✅ all at once
 ```
 
-For bounded parallelism over many items:
+`filter` has the same problem: `orders.filter(async …)` keeps **everything**, because a promise counts as "yes".
+
+If things arrive bit by bit (lines of a file, pages of an API), there's a loop for that: `for await (const line of file.readLines())`.
+
+## 5. ⚠️ Two at once, with one thread
 
 ```js
-// naive: 5000 concurrent requests → sockets exhausted / rate limited
-await Promise.all(ids.map(fetchItem));
-
-// bounded: at most 5 in flight
-async function mapLimit(items, limit, fn) {
-  const out = new Array(items.length);
-  let i = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (i < items.length) {
-      const idx = i++;
-      out[idx] = await fn(items[idx], idx);      // errors propagate
-    }
-  });
-  await Promise.all(workers);
-  return out;
+async function buy(name) {
+  const stock = await readStock();
+  if (stock < 1) return `${name}: sold out`;
+  await writeStock(stock - 1);
+  return `${name}: bought it!`;
 }
 ```
 
-(Libraries do this too — `p-limit`, `p-map`. Write it once for the notes, use a
-library in production.)
+```console
+$ node two-at-once.mjs
+Ada: bought it!
+Bob: bought it!
+```
 
-## 4. `await` in loops
+There was only one cup. Between `await readStock()` and `await writeStock()`, others get their turn:
 
-| Construct | Works? | Notes |
+```mermaid
+sequenceDiagram
+  participant A as Ada
+  participant S as stock (1)
+  participant B as Bob
+  A->>S: how many? 1
+  B->>S: how many? 1
+  A->>S: write 0
+  B->>S: write 0
+  Note over A,B: both have bought it
+```
+
+It's true that Node only runs one piece of code at a time. But **every `await` is a door** through which somebody else can come in. What you've read before the door may be out of date afterwards. This is called a **race condition**.
+
+You can queue them up in your program (the example shows it, and Bob gets "sold out"). But that only helps as long as there's **one** server. The real solution is a single step in the database:
+
+```sql
+UPDATE cups SET stock = stock - 1 WHERE id = 1 AND stock > 0
+```
+
+If it has changed 0 rows, the cup is sold out. [Topic 22](../../Database/22-databases-in-depth/02-transactions-and-isolation.md) has everything about this.
+
+## 6. Stopping something (For later)
+
+A promise can't be cancelled by itself. You hand over a signal:
+
+```js
+const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+```
+
+After 3 seconds, you get a `TimeoutError`. **Never ask another service without a time limit.** One slow partner can otherwise [bring down your whole server](../../Production/25-reliability/01-timeouts.md).
+
+You can pass on the same signal to several steps, and stop them all together, for example when the visitor has closed the page:
+
+```js
+const stop = new AbortController();
+res.on('close', () => stop.abort());
+await buildReport({ signal: stop.signal });
+```
+
+`fetch`, `readFile`, `setTimeout` from `node:timers/promises` and many database packages understand it.
+
+## 7. Does `await` cost anything? (For later)
+
+A tiny bit. For a request to the database, you'll never notice. But don't use `await` in a loop with a million rounds that only calculates.
+
+More important: `await` doesn't make slow **calculations** any faster. An `async` function with a long loop [blocks everybody](./04-event-loop.md), exactly like a normal one.
+
+## In your language
+
+| | Wait | Several at once |
 |---|---|---|
-| `for (const x of arr) await f(x)` | ✅ | sequential, with `break`/`continue` |
-| `for await (const x of asyncIterable)` | ✅ | async iterators/streams |
-| `arr.map(async (x) => f(x))` | ⚠️ | returns an array of **promises** — `await Promise.all(...)` |
-| `arr.forEach(async (x) => f(x))` | ❌ | fire-and-forget; nothing awaits it, errors vanish |
-| `arr.reduce(async ...)` | ❌ | accumulator becomes a promise — avoid |
+| Node.js | `await f()` | `Promise.all([f(), g()])` |
+| Python | `await f()` | `asyncio.gather(f(), g())`, or better `TaskGroup` |
+| Go | just `f()` | `go f()` with `WaitGroup`, or `errgroup` for errors |
+| Java 21+ | just `f()` in a virtual thread | an `ExecutorService` |
+| C# | `await F()` | `Task.WhenAll(F(), G())` |
 
-Verified `forEach` behaviour:
+In Python there's a trap for people from the JavaScript world: `f()` without `await` doesn't start **at all**. In JavaScript it starts immediately.
 
-```
-forEach:
-forEach returned immediately        ← the loop did not wait
-  forEach item 1
-  forEach item 2
-  forEach item 3
-```
-
-All three started at once and finished together. With `for...of` you get strictly
-one at a time and the loop actually waits:
+## Cheat sheet
 
 ```
-for...of:
-  for...of item 1
-  for...of item 2
-  for...of item 3
-for...of done
+async function                always gives back a promise
+missing await                 if (isAdmin(user)) is always true!
+return await                  inside of a try
+in a row or at once?          does it need the result from before?
+no async in forEach, filter   for … of, or Promise.all with map
+every await is a door         what you've read before may be old
+{ signal: AbortSignal.timeout(3000) }     for every request to the outside
 ```
 
-## 5. Async iteration
+## Practice
 
 ```js
-async function* countdown(n) {
-  for (let i = n; i > 0; i--) {
-    await new Promise((r) => setTimeout(r, 5));
-    yield i;
-  }
-}
-
-for await (const v of countdown(3)) console.log(v);   // 3, 2, 1  (verified)
-```
-
-`for await` is the correct way to consume streams and paginated APIs:
-
-```js
-for await (const chunk of readable) {
-  process(chunk);            // backpressure handled by the stream
-}
-
-for await (const page of paginate('/users')) {
-  for (const u of page.items) save(u);
+async function transfer(from, to, cents) {
+  const a = await getBalance(from);
+  if (a < cents) throw new Error('not enough money');
+  await setBalance(from, a - cents);
+  const b = await getBalance(to);
+  await setBalance(to, b + cents);
 }
 ```
 
-Async generators compose like sync ones and preserve ordering — unlike
-`Promise.all` over a huge array, they process one item at a time.
+Name two ways in which money can disappear, or appear from nowhere.
 
-## 6. Top-level await
+<details>
+<summary>Answer</summary>
 
-```js
-// ESM only (and `node --input-type=module -e`)
-const config = await loadConfig();     // no wrapping async IIFE needed
-```
+1. **Two transfers at once.** Both read the balance 100, both write 100 − 80 = 20. 160 were sent, but only 80 taken away.
+2. **A crash in the middle**, between the two `setBalance`. Taken from one, and never given to the other.
 
-Rules:
+`Promise.all` or a different order of the lines doesn't help. You need a database transaction, with `UPDATE … SET balance = balance - 80 WHERE balance >= 80`.
 
-- Works in **ES modules** only — in CommonJS you need an async IIFE:
-  ```js
-  (async () => { const c = await loadConfig(); })();
-  ```
-- It makes your module's importers wait, so a module with TLA can't be
-  `require()`d (`ERR_REQUIRE_ASYNC_MODULE`).
-- Use it for one-time setup (config, DB connection), and prefer exporting a
-  lazy `init()` if you need control over timing.
+</details>
 
-## 7. The `await` traps
+---
 
-### (a) Floating promises (missing `await`)
-
-```js
-async function handler() {
-  saveAuditLog(event);      // ❌ floating: errors lost, may not finish before exit
-  return result;
-}
-
-// ✅ await it, or explicitly fire-and-forget with error handling
-await saveAuditLog(event);
-void saveAuditLog(event).catch(logError);    // the `void` says "intentional"
-```
-
-Lint for it (`@typescript-eslint/no-floating-promises`) — it catches real bugs.
-
-### (b) `async` callback in a sync API
-
-```js
-// ❌ Express <5, and any callback-style API
-app.get('/x', async (req, res) => { throw new Error('boom'); });
-// the rejection is unhandled; the request hangs
-
-// ✅
-app.get('/x', async (req, res, next) => {
-  try { await doWork(); res.json({ ok: true }); }
-  catch (err) { next(err); }
-});
-```
-
-### (c) Awaiting inside a loop that could be parallel
-
-Covered in §3. Also the reverse: `Promise.all` over 10,000 items with no limit.
-
-### (d) Forgetting that `async` returns a promise
-
-```js
-const user = getUser(id);          // a Promise, not a user
-console.log(user.name);            // undefined
-
-// also: in a condition
-if (getUser(id)) { }               // ALWAYS true — a promise is truthy
-```
-
-### (e) Zombie awaits / deadlocks
-
-```js
-let resolveOuter;
-const p = new Promise((res) => { resolveOuter = res; });
-
-async function outer() {
-  await p;              // waits forever if nothing resolves it
-  resolveOuter();       // unreachable
-}
-```
-
-Also common: awaiting a mutex you already hold, or a promise that can only be
-resolved by the very code you're blocking.
-
-### (f) `await` doesn't make CPU work concurrent
-
-```js
-for (const item of huge) {
-  await tick();             // yields between items…
-  expensiveSync(item);      // …but this still blocks while it runs
-}
-```
-
-Yielding between iterations improves fairness; it does not make synchronous work
-non-blocking. Use `worker_threads` for real offloading (see
-[Node core](../../Foundations/04-nodejs-core/03-blocking-vs-non-blocking.md)).
-
-## 8. Cancellation
-
-Promises have no `cancel`. Cancellation is cooperative, via `AbortSignal`:
-
-```js
-const ac = new AbortController();
-
-// passed into the operation
-await fetch(url, { signal: ac.signal });
-await readFile(path, { signal: ac.signal });
-
-// cancelled from elsewhere — e.g. on client disconnect
-req.on('close', () => ac.abort());
-
-// a timeout is just a pre-configured signal
-await fetch(url, { signal: AbortSignal.timeout(5000) });
-```
-
-Verified that timers can be wired to a signal:
-
-```js
-const ac = new AbortController();
-const t = setTimeout(() => console.log('never'), 1000);
-ac.signal.addEventListener('abort', () => { clearTimeout(t); console.log('cancelled'); });
-setTimeout(() => ac.abort(), 50);
-// → cancelled
-```
-
-Abandoning a promise (letting it run and ignoring the result) is **not**
-cancellation — it still consumes the connection/CPU and can still throw.
-
-## 9. Async functions and the promise they return
-
-```js
-async function a() { return 1; }              // Promise<1>
-async function b() { return Promise.resolve(1); }   // Promise<1> — flattened, not nested
-async function* c() { yield 1; }              // async iterator, not a promise
-
-// An async function's return value is adopted exactly like .then's
-```
-
-And one subtlety worth knowing: an `async` function's rejection is attached to its
-returned promise, so `void`-ing the call is the only way to lose it — which is why
-floating promises are dangerous and easy to create.
-
-## 10. Style guidance
-
-- Prefer `await` for anything multi-step or with cleanup.
-- Use `.then` for a single short transform, or when you need a promise as a value:
-  ```js
-  const json = fetchUser(id).then((u) => u.name);
-  ```
-- Never mix: `.then(async () => …)` inside an `await` chain makes two stack traces
-  and confuses error ownership.
-- Keep one `try/catch` per operation boundary (per request, per job) — not per
-  line, and not one giant `try` around a 200-line function.
-
-## 11. Cheat sheet
-
-```js
-async function f() { }                 // always returns a promise
-await p                                // suspends this function only
-try { await p } catch (e) { }          // the only way try/catch works
-const [a, b] = await Promise.all([x(), y()]);     // parallel
-for (const i of items) await f(i);                // sequential
-await Promise.all(items.map(f));                   // parallel over a list
-for await (const chunk of stream) { }              // async iteration
-await fetch(url, { signal: AbortSignal.timeout(5000) });   // cancellation
-void doIt().catch(logErr);                         // deliberate fire-and-forget
-```
+[← 02. Promises](./02-promises.md) · [06 index](./README.md) · **Next:** [04. The event loop](./04-event-loop.md) →

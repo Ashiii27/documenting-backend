@@ -1,107 +1,68 @@
 # Asynchronous JavaScript (Deep Dive)
 
-JavaScript's concurrency model in five parts: how a callback becomes a promise,
-how a promise becomes `await`, and how the event loop decides what runs next.
+> A backend spends most of its life waiting: for the database, for a file, for another service. This topic is about waiting without standing still.
 
-## Contents
+> **Verification:** all programs in [`examples/`](./examples/) were run with Node.js 26.15, and some also with Python 3.14 and Go 1.27. Outputs in the notes come from there.
 
-1. [Callbacks & callback hell](./01-callbacks-and-callback-hell.md) — the
-   error-first convention, why nesting is the symptom rather than the disease,
-   and the four callback bugs.
-2. [Promises](./02-promises.md) — states, `.then` chaining, `.catch` placement,
-   `.finally`, the combinators, unhandled rejections.
-3. [Async / Await](./03-async-await.md) — what the keywords do, error handling,
-   sequential vs parallel, the traps.
-4. [The Event Loop](./04-event-loop.md) — call stack, microtasks, macrotasks,
-   starvation, and why async I/O doesn't rescue a blocked loop.
-5. [Timers & `nextTick`](./05-timers-and-nexttick.md) — `setTimeout`,
-   `setInterval`, `setImmediate`, `queueMicrotask`, `process.nextTick`, and the
-   full priority table.
+## Notes
 
-## The one diagram
+| # | Note | The thing courses forget |
+|---|---|---|
+| 1 | [Callbacks](./01-callbacks-and-callback-hell.md) | why `try`/`catch` doesn't help you there |
+| 2 | [Promises](./02-promises.md) | one forgotten error ends the whole server |
+| 3 | [Async / await](./03-async-await.md) | two customers buy the last cup, with only one thread |
+| 4 | [The event loop](./04-event-loop.md) | "asynchronous" code that still blocks everything |
+| 5 | [Timers](./05-timers-and-nexttick.md) | a timer for 30 days that fires after 1 millisecond |
 
+**New to this?** Read 1 quickly, then 2 and 3 slowly. You'll use 3 every single day. The other two are short, and answer the question "why did *this* happen first?".
+
+## The idea in one picture
+
+You order a coffee. A bad café: the person at the counter takes your order, makes your coffee, and only then looks at the next customer. A good café: they take your order, give you a number, and take the next order.
+
+```mermaid
+sequenceDiagram
+  participant A as Ada
+  participant N as Node
+  participant D as database
+  A->>N: my orders, please
+  N->>D: find them
+  participant B as Bob
+  B->>N: the teas, please
+  N-->>B: here
+  D-->>N: found
+  N-->>A: here
 ```
-sync code runs to completion
-        │
-        ▼
-   drain ALL microtasks        ← promise callbacks, await continuations,
-        │                        queueMicrotask, (nextTick first, in CJS)
-        ▼
-   take ONE macrotask          ← a timer, an I/O callback, setImmediate
-        │
-        ▼
-   drain ALL microtasks again
-        │
-        └──────────────▶ repeat forever
-```
 
-Everything else follows from that loop:
+Ada's request isn't finished, but Bob already has his answer. The number that you get at the café is called a **promise**.
 
-- **Synchronous code always runs first**, no matter how the async code is written.
-- **Microtasks are drained to completion**, which is why a recursive
-  `queueMicrotask` can hang the process (verified: not even timers fire).
-- **One macrotask per turn**, which is why `setTimeout(fn, 0)` still waits for
-  everything already queued.
-
-## The progression, on one example
+## The same code, three times
 
 ```js
-// 1. Callbacks
-getUser(id, (err, user) => {
-  if (err) return fail(err);
-  getOrders(user.id, (err, orders) => {
-    if (err) return fail(err);
-    render(user, orders);
-  });
-});
+// 1. callback (until about 2015)
+readFile('order.json', 'utf8', (error, text) => { … });
 
-// 2. Promises
-getUser(id)
-  .then((user) => getOrders(user.id))
-  .then(([user, orders]) => render(user, orders))
-  .catch(fail);
+// 2. promise
+readFile('order.json', 'utf8').then((text) => { … }).catch((error) => { … });
 
-// 3. Async/await
-try {
-  const user = await getUser(id);
-  const orders = await getOrders(user.id);
-  render(user, orders);
-} catch (err) {
-  fail(err);
-}
+// 3. async/await. Use this one
+const text = await readFile('order.json', 'utf8');
 ```
 
-Same three steps, one error handler, and the last one has a usable stack trace.
+You write the third, and you have to be able to read all of them.
 
-## The five things most people get wrong
+## In other languages
 
-| Mistake | Where it bites | Fix |
-|---|---|---|
-| `try/catch` without `await` | rejection escapes silently | `await`, or `.catch()` |
-| `async` callback to `forEach` | nothing is awaited, errors vanish | `for...of` or `await Promise.all(arr.map(fn))` |
-| Missing `return` in `.then` | next step receives `undefined` | return the promise |
-| Independent `await`s in sequence | latency adds up needlessly | `Promise.all` |
-| `.catch(() => {})` | failures become invisible | log and/or rethrow |
-
-## Where the depth lives
-
-- **libuv, the thread pool, `EventEmitter`, streams** →
-  [Node.js core](../../Foundations/04-nodejs-core/04-event-driven-architecture.md)
-  and [blocking vs non-blocking](../../Foundations/04-nodejs-core/03-blocking-vs-non-blocking.md).
-- **Error-handling patterns** (custom errors, `cause`, `AggregateError`) →
-  [JS error handling](../03-javascript-fundamentals/07-error-handling.md).
-- **Promises as a language feature** (microtasks, closures) →
-  [JS functions](../03-javascript-fundamentals/02-functions.md).
-
-## Version notes
-
-| Feature | Needs |
+| | How does it wait? |
 |---|---|
-| `Promise.allSettled`, `Promise.any` | Node 12.9 / 15 |
-| `Promise.withResolvers()` | Node 22 (ES2024) |
-| `AbortSignal.timeout()` | Node 17.3 |
-| Top-level `await` | Node 14.8 (ESM only) |
-| `for await...of` | Node 10 |
+| **Node.js** | one thread. `await` lets others go first |
+| **Python** | with `asyncio`: the same as in Node. Without it (Flask, Django): one thread per request |
+| **Go** | thousands of light *goroutines*. You write normal code, and Go changes between them by itself |
+| **Java** | threads. Since Java 21 there are light ones, called *virtual threads* |
+| **C#** | `async`/`await`. JavaScript has the words from there. But several threads |
 
-Examples here were run on **Node v22.22.3**; quoted outputs are actual
-observations, not illustrations.
+In Go and Java, you don't have to mark what waits. In return, two pieces of code can really run **at the same moment**, which brings [problems of its own](../../Languages/18-one-api-five-languages/).
+
+---
+
+[← 05. Node.js essentials](../../Foundations/05-nodejs-essentials/) · [JavaScript](../README.md) · **Next:** [01. Callbacks](./01-callbacks-and-callback-hell.md) →

@@ -1,272 +1,136 @@
 # The Event Loop
 
-> This note covers the event loop as an **async-JavaScript** mechanism: call stack,
-> queues, ordering, starvation. For the Node-specific machinery — libuv, the
-> thread pool, `EventEmitter`, streams — see
-> [Node.js core: event-driven architecture](../../Foundations/04-nodejs-core/04-event-driven-architecture.md).
+> You've made everything `async`. And still, the whole server stands still for two seconds whenever someone downloads a report.
 
-## 1. The problem it solves
+> **Verification:** the outputs come from [`order.mjs`](./examples/order.mjs) and Node.js 26.15.
 
-JavaScript has **one call stack**: one thing executes at a time. So how can a
-server handle 10,000 connections?
+[Topic 04](../../Foundations/04-nodejs-core/) explains why Node works with one thread. Here it's about your code: what runs first, and what blocks.
 
-By never waiting. If an operation can't complete immediately, it's handed to the
-platform (OS, thread pool, network stack) and a callback is queued for when it's
-done. The loop's job is to run the stack empty, then dispatch the next queued
-callback.
+## 1. One worker and two lists
 
-```
-              ┌─────────────────────────────┐
-   tasks ────▶│  event loop (one thread)    │
-              │                             │
-              │  1. run the current stack   │
-              │  2. drain MICROtasks        │
-              │  3. take ONE macrotask      │
-              │  4. drain microtasks again  │
-              │  5. repeat forever          │
-              └─────────────────────────────┘
+Imagine someone at a desk. They do **one** thing at a time, and always finish it before they take the next. New tasks arrive on two lists:
+
+```mermaid
+flowchart LR
+  w["runs one task<br/>to the end"] --> m{{"anything on the<br/>urgent list?"}}
+  m -->|"yes: do ALL of it"| m2["after an await,<br/>then"] --> m
+  m -->|"no"| n["take ONE from the<br/>normal list: timers,<br/>requests, files"] --> w
 ```
 
-## 2. The three pieces
+- The **urgent** list (microtasks): everything that goes on after an `await` or in a `then`.
+- The **normal** list (macrotasks): new requests, files that have arrived, timers.
 
-| Piece | What it is | Examples |
-|---|---|---|
-| **Call stack** | the currently executing functions | your code, synchronously |
-| **Microtask queue** | high-priority queue, drained **completely** between macrotasks | promise `.then`/`catch`/`finally`, `await` continuations, `queueMicrotask`, `MutationObserver` |
-| **Macrotask (task) queue** | normal queue, **one per loop iteration** | `setTimeout`, `setInterval`, I/O callbacks, `setImmediate`, UI events |
+After each task, the urgent list is emptied **completely**. Only then comes the next normal task.
 
-The rule that explains every ordering question:
+## 2. Who's first?
 
-> **Drain the stack, then drain ALL microtasks, then take exactly ONE macrotask,
-> then drain microtasks again.**
-
-Microtasks are not "slightly higher priority" — they're drained until *empty*, and
-any microtask that queues another microtask runs in the same drain. That's how a
-microtask can starve the entire loop (§5).
-
-## 3. Ordering, observed
+Try to guess before you look:
 
 ```js
-console.log('1 sync start');
-setTimeout(() => console.log('6 setTimeout 0'), 0);
-setImmediate(() => console.log('7 setImmediate'));
-queueMicrotask(() => console.log('3 queueMicrotask'));
-process.nextTick(() => console.log('2 nextTick'));
-Promise.resolve().then(() => console.log('4 promise.then'));
-console.log('5 sync end');
+setTimeout(() => console.log('5. setTimeout'), 0);
+Promise.resolve().then(() => console.log('3. then'));
+queueMicrotask(() => console.log('4. queueMicrotask'));
+
+async function make() {
+  console.log('1. until the first await, everything runs at once');
+  await null;
+  console.log('   after the await');
+}
+make();
+console.log('2. the rest of the file');
 ```
 
-Verified output (CommonJS script, Node 22):
-
-```
-1 sync start
-5 sync end          ← the entire synchronous body runs first
-3 queueMicrotask
-4 promise.then
-2 nextTick          ← see the caveat below
-6 setTimeout 0
-7 setImmediate
+```console
+$ node order.mjs
+1. until the first await, everything runs at once
+2. the rest of the file
+3. then
+4. queueMicrotask
+   after the await
+5. setTimeout
 ```
 
-Everything synchronous finishes before *any* callback. Then microtasks
-(`queueMicrotask`, promise callbacks) run, then timers.
+Two things to remember:
 
-**Caveat — `nextTick` vs promises:** in a **CommonJS** script, `process.nextTick`
-callbacks run **before** promise callbacks. In an **ESM entry module** the order
-reverses (verified: `queueMicrotask`, `promise.then`, then `nextTick`), because
-an ESM module body is itself evaluated inside a promise job. Details and the
-mechanism are in
-[timers & nextTick](./05-timers-and-nexttick.md) §4 — but the practical rule is
-simple: **don't build correctness on `nextTick` vs promise ordering.**
+- An `async` function starts **immediately**. It runs like a normal one until the first `await`.
+- `setTimeout(…, 0)` doesn't mean "now", but "when everything else is finished".
 
-`setTimeout(…, 0)` vs `setImmediate` in the main module is *also* not
-deterministic; the timer's ~1 ms clamp means it can go either way. Inside an I/O
-callback, `setImmediate` always wins:
+This is a favourite question in interviews. In everyday work it matters less. **Don't write code that only works if this order is right.** If B needs A, then write `await a()` before `b()`.
+
+## 3. ⚠️ `async` doesn't mean "in the background"
 
 ```js
-fs.readFile(__filename, () => {
-  setTimeout(() => console.log('setTimeout'), 0);
-  setImmediate(() => console.log('setImmediate'));
+app.get('/report', async (req, res) => {
+  const rows = await loadRows();          // others can go first ✅
+  const report = calculate(rows);         // 2 seconds of calculating ❌ nobody can
+  res.json(report);
 });
-// → setImmediate, then setTimeout   (verified)
 ```
 
-## 4. Node's loop has phases; the browser's has rendering
+The word `async` doesn't change anything about `calculate`. The worker at the desk calculates for two seconds, and the phone rings. All visitors wait, even those who only wanted `/health`.
 
-The single macrotask queue of the conceptual model becomes **ordered phases** in
-Node:
+`await` only helps when you're waiting for **somebody else**: the database, the disk, the network. Not for your own work.
 
-```
-   ┌─────────────┐
-   │   timers    │  setTimeout / setInterval callbacks that are due
-   ├─────────────┤
-   │  pending    │  deferred system callbacks (e.g. TCP errors)
-   ├─────────────┤
-   │ idle/prepare│  internal housekeeping
-   ├─────────────┤
-   │    poll     │  ← the loop "waits" here: retrieve new I/O events,
-   │             │    run I/O callbacks (fs, net, http)
-   ├─────────────┤
-   │    check    │  setImmediate callbacks
-   ├─────────────┤
-   │    close    │  socket/stream close handlers
-   └─────────────┘
-        ↑ microtasks drain between every phase
-```
+What are typical culprits? Large JSON texts, sorting or [comparing large lists](../03-javascript-fundamentals/04-array-methods.md), PDFs, pictures, and regular expressions that go wild. How to find them and what to do about them (worker threads, a queue, or cutting it into pieces) is in [topic 04](../../Foundations/04-nodejs-core/03-blocking-vs-non-blocking.md).
 
-Practical consequences:
+## 4. ⚠️ Being polite at the wrong place (For later)
 
-- `setImmediate` runs right after the **poll** phase → "as soon as I/O is done".
-- `setTimeout(fn, 0)` runs in the **timers** phase → "next time we check timers".
-- An idle process sleeps in **poll**, which is why a Node server uses ~0% CPU.
+One idea: cut a long calculation into pieces, and let others go first in between. But how? I tried it with a timer that should fire after 10 milliseconds, while a loop keeps calling itself for half a second:
 
-In a **browser**, after each macrotask the loop also **renders** (style, layout,
-paint) and services input. That's why long tasks cause visible jank there, and
-why `requestAnimationFrame` exists. Neither concept applies on the server.
+| Between two pieces | The timer comes after |
+|---|---|
+| `queueMicrotask(again)` or `await null` | 3,526,796 rounds. It had to wait for the **end** |
+| `setImmediate(again)` | 875 rounds, so nearly on time |
 
-## 5. Starvation: the failure mode nobody expects
-
-Because microtasks are drained to completion, a self-scheduling microtask blocks
-**everything** — timers, I/O, and even process exit.
+The first one goes onto the urgent list, and that's always emptied completely. Nobody else gets a turn. So if you want to let others go first:
 
 ```js
-setTimeout(() => console.log('timer finally ran'), 0);
-const end = Date.now() + 50;
-function spin() { queueMicrotask(spin); }
-spin();
-```
+import { setImmediate as breathe } from 'node:timers/promises';
 
-Verified: this program **never printed anything and never exited** — it had to be
-killed by a 5-second `timeout` (exit code 124). Not even the 50 ms `setTimeout`
-that would have printed a report fired. The loop was permanently inside the
-microtask drain.
-
-The same shape appears in real code as:
-
-```js
-function pump() { Promise.resolve().then(pump); }     // ❌ starves everything
-while (true) { await Promise.resolve(); }             // ❌ same, disguised
-```
-
-Yielding to microtasks is **not** yielding to I/O. To let the loop breathe, yield
-to a **macrotask**:
-
-```js
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-for (const chunk of chunks) {
-  process(chunk);
-  await sleep(0);          // a real yield: timers, I/O, and other requests run
+for (const [i, row] of rows.entries()) {
+  handle(row);
+  if (i % 1000 === 0) await breathe();
 }
 ```
 
-And if you block **synchronously**, even that won't save you:
+## 5. How do I notice that it's blocked? (For later)
+
+Measure how late a timer is. Node has something for it:
 
 ```js
-let ticks = 0;
-setInterval(() => ticks++, 10);      // expect ~35 fires in 350ms
-const end = performance.now() + 300;
-while (performance.now() < end) {}   // block for 300ms
-// verified: the interval fired 5 times, not ~35
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+const delay = monitorEventLoopDelay();
+delay.enable();
+setInterval(() => {
+  console.log('99 % of the time, less than', Math.round(delay.percentile(99) / 1e6), 'ms late');
+  delay.reset();
+}, 10_000).unref();
 ```
 
-## 6. Async I/O doesn't rescue a blocked loop
+A few milliseconds are fine. If it's hundreds, somebody's blocking. This number belongs in your [monitoring](../../Operations/29-observability/), next to memory and errors.
 
-The most commonly misunderstood consequence, measured directly:
+## In other languages
 
-```js
-fs.readFileSync('big.dat');                     // 10.6ms — caller waits
+| | What if one request calculates for 2 seconds? |
+|---|---|
+| Node.js | everybody waits |
+| Python with `asyncio` | everybody waits |
+| Python with threads (Flask, Django) | the others go on, but more slowly |
+| Go, Java, C# | the others go on, as long as there are free cores |
 
-const t = performance.now();
-fs.readFile('big.dat', () => {                  // returns in 0.33ms
-  console.log('callback after', performance.now() - t, 'ms');
-});
-while (performance.now() < t + 300) {}          // block the loop for 300ms
-```
+So this problem is the price for Node's simple model. In exchange, you hardly ever have to think about two threads that touch the same variable.
 
-Observed: `callback after 316.5ms`. The read finished long before that — the loop
-was busy, so the callback couldn't be dispatched.
-
-**Non-blocking I/O protects you from waiting on I/O. Nothing protects you from
-your own CPU work.** For CPU-bound tasks you need `worker_threads`, a child
-process, or a queue — see
-[blocking vs non-blocking](../../Foundations/04-nodejs-core/03-blocking-vs-non-blocking.md).
-
-## 7. Concurrency vs parallelism, stated once
-
-| | Concurrency | Parallelism |
-|---|---|---|
-| Meaning | many tasks in progress, interleaved | many tasks executing **at the same instant** |
-| Node default | ✅ one thread, event loop | ❌ needs workers/processes |
-| Good for | I/O-bound work (waiting) | CPU-bound work (computing) |
-| Cost | near zero per idle connection | a thread/process per core |
-
-A Node server is superb at I/O-bound concurrency because waiting costs almost
-nothing. It is *not* magically parallel: one core per process, and any
-long-running computation serialises everything behind it.
-
-## 8. Practical model for reading async code
-
-When you look at any async function, mentally draw this:
+## Cheat sheet
 
 ```
-sync until the first await ──▶ yields (returns a promise)
-   ↑                                │
-   └──── resumes as a microtask ────┘   …repeat per await
+one task to the end → ALL urgent ones → one normal task → …
+urgent                  after await, then, queueMicrotask
+normal                  requests, files, timers, setImmediate
+async function          runs at once until the first await
+async ≠ in the background     calculating blocks everybody
+let others go first     await setImmediate(), not await null
 ```
 
-Three things follow, and they answer most "why did this run in that order?"
-questions:
+---
 
-1. **Everything before the first `await` runs synchronously.**
-2. **Each `await` is a microtask boundary** — the rest of the function is queued,
-   not run now.
-3. **Microtasks beat timers**, so `await`-heavy code interleaves before any
-   `setTimeout` fires.
-
-Verified example — a `.then` registered on a promise that only resolves after
-another microtask runs later than you'd guess:
-
-```js
-const p = f();                  // f suspends at `await null`
-p.then(() => log('later'));     // queued only AFTER f's continuation runs
-```
-
-Observed ordering: the `await` continuation printed **before** the `.then` on its
-own promise — because `p` couldn't settle until `f` had finished resuming.
-
-## 9. Operational implications
-
-- **Latency = queue time + work time.** Under load, requests queue in the loop; a
-  10 ms handler is fine, ten 10 ms handlers in a row is a 100 ms wait for the
-  last one.
-- **Measure event-loop lag**, not just response times:
-  ```js
-  import { monitorEventLoopDelay } from 'node:perf_hooks';
-  const h = monitorEventLoopDelay({ resolution: 10 });
-  h.enable();   // h.percentile(99) → lag in ms
-  ```
-  A 200 ms synchronous block shows up as ~209 ms max lag (verified).
-- **Timers are minimums, not schedules.** A 1 s timer can fire at 1.3 s under load.
-  Never use timers for ordering or for correctness-critical windows.
-- **Shutdown needs care.** Pending timers keep the process alive; `unref()` them
-  if they shouldn't:
-  ```js
-  setTimeout(check, 60_000).unref();   // won't hold the process open
-  ```
-
-## 10. Cheat sheet
-
-```
-Order:  sync code → microtasks (promise/await/queueMicrotask) → one macrotask
-        → microtasks → next macrotask …
-
-Microtask: Promise.then/catch/finally, await continuations, queueMicrotask
-Macrotask: setTimeout, setInterval, setImmediate, I/O callbacks
-
-Node phases: timers → pending → idle/prepare → poll → check → close
-             (microtasks drain after every phase and every callback)
-
-setImmediate  = after the current I/O phase
-setTimeout(0) = next timers phase, ≥ ~1ms
-Yielding to microtasks ≠ yielding to I/O
-```
+[← 03. Async / await](./03-async-await.md) · [06 index](./README.md) · **Next:** [05. Timers](./05-timers-and-nexttick.md) →
