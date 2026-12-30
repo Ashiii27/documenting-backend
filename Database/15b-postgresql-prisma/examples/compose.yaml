@@ -1,0 +1,15 @@
+# docker compose up -d --wait
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: learn # only for your own computer
+      POSTGRES_DB: shop
+    ports: ["127.0.0.1:5443:5432"] # only reachable from this computer
+    volumes: ["shop-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d shop"]
+      interval: 2s
+      retries: 15
+volumes:
+  shop-data:

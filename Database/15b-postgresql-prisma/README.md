@@ -1,91 +1,68 @@
 # 15b. PostgreSQL + Prisma (SQL Path)
 
-> Tables, foreign keys, joins, transactions — then a typed client that writes
-> the SQL for you.
+> SQL is from 1974. Programming languages, frameworks and companies have come and gone since then. You'll still be using it in your last job.
+
+> **Verification:** all SQL was run on PostgreSQL 17, and Prisma 7.10 on Node 26 against the same database. The commands and the output are from [`examples/`](./examples/).
 
 ## Notes
 
-| # | Note | Covers |
-|---|------|--------|
-| 01 | [SQL Basics](./01-sql-basics.md) | `SELECT`, `INSERT`, `UPDATE`, `DELETE`, parameters |
-| 02 | [Tables, Relationships & Joins](./02-tables-relationships-joins.md) | DDL, constraints, FK, `JOIN`, transactions, indexes |
-| 03 | [Setting Up PostgreSQL](./03-setting-up-postgresql.md) | local, Docker, hosted, `psql`, connection strings |
-| 04 | [Prisma Schema & Migrations](./04-prisma-schema-and-migrations.md) | `schema.prisma`, `migrate dev/deploy`, `generate` |
-| 05 | [CRUD with Prisma Client](./05-crud-with-prisma-client.md) | create / find / update / delete, relations, transactions |
+| # | Note | The thing courses forget |
+|---|---|---|
+| 1 | [SQL basics](./01-sql-basics.md) | `NULL` isn't empty and isn't 0, and it's not equal to itself either |
+| 2 | [Tables and joins](./02-tables-relationships-joins.md) | five queries that work and give the wrong number |
+| 3 | [Setting up PostgreSQL](./03-setting-up-postgresql.md) | why the new password doesn't work |
+| 4 | [Prisma: tables and migrations](./04-prisma-schema-and-migrations.md) | renaming a field deletes the data |
+| 5 | [Prisma: reading and writing](./05-crud-with-prisma-client.md) | `undefined` deletes the whole table |
 
-## Verification status — read this first
+**New to this?** Start the database (next section), then notes 1 and 2, typing along. Then 4 and 5. You only need note 3 completely when you put something online.
 
-This is the note set where the distinction between *executed* and *documented*
-matters most.
+## Start
 
-| Area | Verified by running? |
-|---|---|
-| SQL: `CREATE TABLE`, constraints, `INSERT … RETURNING`, `UPDATE`, `DELETE` | **Yes** — real PostgreSQL 18.6 |
-| Constraint violation messages (unique, check, FK, not-null) | **Yes** |
-| `JOIN`, `LEFT JOIN` with aggregates, `GROUP BY` | **Yes** |
-| Transactions and rollback | **Yes** |
-| Indexes and `EXPLAIN` | **Yes** (with a caveat about toy data sizes) |
-| Talking to Postgres from Node with `pg` | **Yes** — over the real wire protocol |
-| Prisma schema, `migrate`, `generate`, Prisma Client calls | **No** — see below |
+You need [Docker](../../Operations/28-docker-cicd-deployment/), nothing else for now:
 
-The sandbox had no PostgreSQL install, so SQL ran on **PGlite 0.5.14** —
-PostgreSQL 18.6 compiled to WebAssembly — and Node connected to it through
-`@electric-sql/pglite-socket`, which speaks the actual Postgres wire protocol.
-Every SQL transcript below is therefore genuine PostgreSQL output, not a
-simulation:
-
-```
-PostgreSQL 18.6 (PGlite 0.5.14) on wasm3
+```console
+$ cd Database/15b-postgresql-prisma/examples
+$ docker compose up -d --wait
+$ docker compose exec -T db psql -U postgres -d shop < shop.sql
+$ docker compose exec db psql -U postgres -d shop
+shop=# SELECT name FROM customers;
 ```
 
-**Prisma could not run at all.** Its CLI downloads query/schema engines from
-`binaries.prisma.sh`, which was blocked, and even `engineType = "client"` needs
-the schema engine. So notes 04 and 05 describe Prisma's defined behaviour with
-correct, current syntax, and are explicitly *not* presented as captured output.
-Verify them on your machine before trusting them in production.
+`\d orders` shows a table, and `\q` ends it.
 
-## Version warning
+## The shop that everything here is about
 
-An unpinned `npm install prisma` now gives you **8.0.1**, which does not match
-these notes. From version 7, `PrismaClient` needs a driver adapter and the database
-URL moves from `schema.prisma` to `prisma.config.ts`; version 8 changes the CLI
-again. Pin version 6 while you follow along:
-
-```bash
-npm install --save-dev prisma@6
-npm install @prisma/client@6
+```mermaid
+erDiagram
+  customers ||--o{ orders : "places"
+  orders ||--|{ order_items : "consists of"
+  products ||--o{ order_items : "is in"
+  customers {
+    int id PK
+    text name
+    text email UK
+    text city "may be missing"
+  }
+  orders {
+    int id PK
+    int customer_id FK
+    text status
+  }
+  order_items {
+    int order_id PK, FK
+    int product_id PK, FK
+    int pieces
+    int cents "price on that day"
+  }
+  products {
+    int id PK
+    text name UK
+    int cents
+  }
 ```
 
-The notes target **Prisma 6.19.3**. If you are on 5.x, most of it works. To move to
-a newer version later, follow Prisma's
-[version 7 upgrade guide](https://www.prisma.io/docs/guides/upgrade-prisma-orm/v7)
-first.
-
-## Why bother with raw SQL if you will use Prisma?
-
-Because Prisma is a query builder over SQL, and every leaky abstraction leaks in
-the direction of the thing underneath. The errors you will debug most often are
-Postgres errors wearing Prisma's clothes:
-
-```
-duplicate key value violates unique constraint "users_email_key"
-```
-
-That is a Postgres message, surfaced by Prisma as `P2002`. Knowing which is
-which is the difference between a five-minute fix and an afternoon.
-
-## Recommended order
-
-01 → 02 → 03 → 04 → 05. Notes 01 and 02 need no software installed — read them
-first and run the SQL when you have 03 done.
-
-## Prerequisites
-
-- [Express → 16. Connecting Database to Express](../../Express/16-database-to-express/)
-  is the natural sequel
-- PostgreSQL 14+ (the output here is 18.6; nothing used is newer than 12)
-- Node 18+ and `pg` (8.x) for the driver examples
+How to read it: `||` means "exactly one", and the crow's foot means "many". One customer has many orders; an order belongs to exactly one customer.
 
 ---
 
-[← Database index](../README.md) · **Next:** [01. SQL Basics](./01-sql-basics.md) →
+[← 14. Why databases?](../14-data-persistence-concepts/) · [Database](../README.md) · **Next:** [01. SQL basics](./01-sql-basics.md) →

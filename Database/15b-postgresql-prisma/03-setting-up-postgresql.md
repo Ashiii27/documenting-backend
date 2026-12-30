@@ -1,265 +1,192 @@
 # 03. Setting Up PostgreSQL
 
-> Three ways to get a database, one connection string, and the `psql` commands
-> you will actually type.
+> You change the password in `compose.yaml`, start again, and get: "password authentication failed". You type it in ten times. It's right.
 
-> **Verification:** the SQL in this note ran on PostgreSQL 18.6 (PGlite). The
-> installation commands are standard package/Docker instructions and were not
-> executed here — no package manager or Docker daemon was available.
+**New to this?** Sections 1 to 3.
 
-## Option A — Docker (recommended for development)
-
-```bash
-docker run -d --name pg \
-  -e POSTGRES_PASSWORD=devpass \
-  -e POSTGRES_USER=dev \
-  -e POSTGRES_DB=shop \
-  -p 5432:5432 \
-  -v pg-data:/var/lib/postgresql/data \
-  postgres:16
-
-docker logs -f pg        # wait for "database system is ready to accept connections"
-```
-
-```bash
-docker exec -it pg psql -U dev -d shop
-```
-
-The `-v pg-data:/var/lib/postgresql/data` is the whole point: without it,
-`docker rm` erases your database. If you already created the container without
-a volume, you cannot add one later — recreate it.
-
-Add `--restart unless-stopped` if you want it back after a reboot.
-
-### A `docker-compose.yml` you can keep
+## 1. On your computer: in a container
 
 ```yaml
 services:
   db:
-    image: postgres:16
+    image: postgres:17-alpine
     environment:
-      POSTGRES_USER: dev
-      POSTGRES_PASSWORD: devpass
+      POSTGRES_PASSWORD: learn            # only for your own computer
       POSTGRES_DB: shop
-    ports: ["5432:5432"]
-    volumes: ["pg-data:/var/lib/postgresql/data"]
+    ports: ["127.0.0.1:5443:5432"]        # only reachable from this computer
+    volumes: ["shop-data:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U dev -d shop"]
-      interval: 5s
-      retries: 5
+      test: ["CMD-SHELL", "pg_isready -U postgres -d shop"]
+      interval: 2s
+      retries: 15
 volumes:
-  pg-data:
+  shop-data:
 ```
-
-`docker compose up -d` then `docker compose down` (keeps data) vs
-`docker compose down -v` (destroys it — be deliberate).
-
-## Option B — local install
-
-| Platform | Command |
-|---|---|
-| macOS | `brew install postgresql@16 && brew services start postgresql@16` |
-| Debian/Ubuntu | `sudo apt install postgresql && sudo systemctl start postgresql` |
-| Windows | the EDB installer, or `winget install PostgreSQL.PostgreSQL.16` |
-| Arch | `sudo pacman -S postgresql && sudo systemctl start postgresql` |
-
-After a package install on Linux you usually need to create a role for yourself:
 
 ```bash
-sudo -u postgres createuser --interactive --superuser "$USER"
-createdb shop
-psql shop
+docker compose up -d --wait
 ```
 
-## Option C — hosted (free tiers)
+Four details, each of which costs somebody an evening:
 
-| Provider | Notes |
+**The version number.** `postgres` without a number means "the latest". One day, that's a new main version, and it can't read the files of the old one.
+
+**`127.0.0.1:` in front of the port.** Without it, the database is open to the whole network, in the café as well. On a rented server, even to the whole internet, and [Docker goes past the firewall](../../Operations/28-docker-cicd-deployment/).
+
+**The volume.** Without it, the data is gone with the container.
+
+**`--wait` with a `healthcheck`.** "Started" doesn't mean "ready". Without it, your app comes up faster than the database, and breaks.
+
+## 2. The two traps with the volume
+
+⚠️ **The password only counts the first time.** I tried it: a database with an old password, then a new container with a new password and the **same volume**:
+
+```
+new password:  FATAL: password authentication failed for user "postgres"
+old password:  works. And the database "other" from POSTGRES_DB doesn't exist
+```
+
+`POSTGRES_PASSWORD` and `POSTGRES_DB` are only read when the volume is still **empty**. After that, the settings are in the data. Either you change the password in the database (`ALTER ROLE postgres PASSWORD '…'`), or you throw the data away with `docker compose down -v`.
+
+⚠️ **From version 18 on, the path is different.** With the one that's in nearly all the instructions on the internet, the container ends straight away:
+
+```
+Error: in 18+, these Docker images are configured to store database data in a
+       format which is compatible with "pg_ctlcluster" …
+       Counter to that, there appears to be PostgreSQL data in:
+         /var/lib/postgresql/data (unused mount/volume)
+```
+
+| Version | Volume to |
 |---|---|
-| **Neon** | serverless Postgres, generous free tier, branching, works well with Prisma |
-| **Supabase** | Postgres + auth + storage + REST; the DB is plain Postgres |
-| **Railway / Render** | one-click managed Postgres |
-| **Aiven / RDS / Cloud SQL** | production-grade, more setup |
+| up to 17 | `/var/lib/postgresql/data` |
+| from 18 | `/var/lib/postgresql` |
 
-Hosted providers give you a URI that already contains TLS settings:
+## 3. The address
 
 ```
-postgresql://user:pass@ep-cool-name-123456.us-east-2.aws.neon.tech/shop?sslmode=require
+postgresql://shop_app:secret@127.0.0.1:5443/shop?sslmode=require
+             └──┬───┘ └─┬──┘ └───┬───┘ └┬─┘ └┬─┘
+              who   password   where   port  database
 ```
 
-Two hosted gotchas:
+It belongs in [`DATABASE_URL`](../../Foundations/09-essential-dev-tools/), not in the code.
 
-- **`sslmode=require`** — local Postgres usually has no TLS; if you copy a
-  hosted URL into local dev, drop the parameter or use `sslmode=disable`.
-- **Connection limits** — free tiers cap connections (often ~20-100). A
-  serverless function calling `new Pool()` per invocation will exhaust them;
-  cache the pool, and keep `max` small.
+What goes wrong, and what it really means:
 
-## The connection string, decoded
+| Message | Means |
+|---|---|
+| `Connection refused` | nobody's listening there: container off, or wrong port |
+| `password authentication failed` | wrong password, or [the volume](#2-the-two-traps-with-the-volume) |
+| `database "shopp" does not exist` | everything else is right already! |
+| `could not translate host name "ss"` | there's an `@` in the password, see below |
+| `server does not support SSL, but SSL was required` | `sslmode=require` with a local database |
+| `getaddrinfo ENOTFOUND db` | `db` only exists between containers. From your computer: `127.0.0.1` |
+| `too many clients already` | too many connections: [topic 22](../22-databases-in-depth/04-connection-pools.md) |
 
-```
-postgresql://dev:devpass@localhost:5432/shop?sslmode=disable
-└────┬───┘   └─┬─┘ └──┬──┘ └──┬─┘ └─┬─┘ └─┬─┘
-  scheme   user    password  host  port  database
-```
+**Special characters in the password** break the address. With `p@ss/1`, everything after the `@` counts as the computer's name. Write `p%40ss%2F1`, or let JavaScript do it: `encodeURIComponent('p@ss/1')`. Simplest: a password of letters and digits, but a long one.
 
-For Prisma the same value goes in `.env` as `DATABASE_URL`; `schema.prisma`
-never contains credentials.
+⚠️ **From inside a container, `localhost` is the container itself.** If your app runs in Compose, the database is called `db:5432`: with the name of the service, and the port **inside**.
+
+## 4. Looking around with `psql`
 
 ```bash
-# .env
-DATABASE_URL="postgresql://dev:devpass@localhost:5432/shop?schema=public"
+docker compose exec db psql -U postgres -d shop
 ```
 
-Load it with `import 'dotenv/config'` or `node --env-file=.env server.mjs`
-(Node 20.6+). Add `.env` to `.gitignore`, commit `.env.example`.
-
-## Connecting with `pg`
-
-```js
-import pg from 'pg';
-
-export const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL,
-  max: 10,                       // per process — see the note below
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 5_000,
-});
-
-pool.on('error', (err) => console.error('[pg] idle client error', err));
-
-export const query = (text, params) => pool.query(text, params);
-```
-
-Why a **pool** and not a client: opening a TCP connection + TLS handshake + auth
-per request costs tens of milliseconds and consumes a server slot. A pool
-reuses a handful of connections for all requests.
-
-| Setting | Meaning | Sane default |
-|---|---|---|
-| `max` | connections this process opens | 10 (less on serverless) |
-| `idleTimeoutMillis` | close idle clients after | 30 s |
-| `connectionTimeoutMillis` | fail if no connection available | 5 s |
-| `statement_timeout` | (server-side) kill long queries | 10 s |
-
-> **Total connections = processes × `max`.** Ten Node instances with `max: 10`
-> is 100 connections. Postgres's default `max_connections` is 100 — plan for it,
-> or put PgBouncer in front.
-
-## Essential `psql` commands
-
-Once connected (`psql "$DATABASE_URL"`):
-
-| Command | Does |
+| | |
 |---|---|
-| `\l` | list databases |
-| `\c shop` | connect to another database |
-| `\dt` | list tables |
-| `\d users` | describe a table (columns, indexes, FKs) |
-| `\di` | list indexes |
-| `\df` | list functions |
-| `\x` | toggle expanded output (wide rows) |
-| `\timing` | show query duration |
-| `\e` | open the current query in `$EDITOR` |
+| `\dt` | which tables are there? |
+| `\d orders` | what's in this one? Columns, indexes, rules |
+| `\x` | long rows, one below the other |
+| `\timing` | how long did it take? |
 | `\i file.sql` | run a file |
-| `\q` | quit |
+| `\q` | end |
 
-Shell level:
+If nothing happens after Enter, the `;` is missing. The prompt then shows `shop-#` instead of `shop=#`.
+
+By the way: here, you didn't have to give a password. From inside the container, the database trusts everybody. That's not a hole, but it's why "it works in the container" doesn't prove that your password is right.
+
+If you prefer to click: DBeaver, pgAdmin, or the database view in your editor.
+
+## 5. Not everything as the boss (For later)
+
+`postgres` may do anything, including deleting all the databases. Your app only needs to read and write:
+
+```sql
+CREATE ROLE shop_app LOGIN PASSWORD '…';
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO shop_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO shop_app;
+```
+
+```
+as shop_app:  DROP TABLE orders        ERROR: must be owner of table orders
+              CREATE TABLE x (n int)   ERROR: permission denied for schema public
+```
+
+If somebody finds a hole in your app, they can do much less.
+
+⚠️ The **third** command is the one people forget. `ON ALL TABLES` only means those that exist today. After the next migration, it says `permission denied for table …`, and only online, because at home you're working as `postgres`. It applies to the tables created by the role that gave the command, so run it as the one who does the migrations.
+
+## 6. Online: rent instead of doing it yourself
+
+For anything real, take a managed database. Backups, updates and a second computer in case the first one fails: you don't want to build that yourself.
+
+| | Examples |
+|---|---|
+| with the big ones | AWS RDS, Google Cloud SQL, Azure Database |
+| simpler, often free at first | Neon, Supabase, Render, Railway |
+
+What to look for:
+
+- **Is it in the same region as your app?** If each query travels 80 ms, a page with 20 queries takes 1.6 seconds.
+- **Is it reachable from the internet?** Preferably not.
+- **`sslmode=require`** encrypts, but doesn't check who's at the other end. Safer is `verify-full`, with the provider's certificate.
+- **How many connections?** Small plans often have 20 or fewer.
+- **Does it fall asleep** when nobody comes? Then the first visitor waits.
+- **Until when can I go back in time?** Try it once.
+
+## 7. Backups
 
 ```bash
-psql -h localhost -U dev -d shop -c "SELECT count(*) FROM users;"
-psql "$DATABASE_URL" -f schema.sql         # run a migration file
-pg_dump "$DATABASE_URL" > backup.sql       # backup
-psql "$DATABASE_URL" < backup.sql          # restore
-pg_isready -h localhost -p 5432            # is it up?
+docker compose exec -T db pg_dump -U postgres -Fc shop > shop.dump
+docker compose exec db createdb -U postgres shop_test
+docker compose exec -T db pg_restore -U postgres -d shop_test < shop.dump
 ```
 
-Passwords: use `PGPASSWORD=…` for one-off scripts, `~/.pgpass` for convenience,
-and never put the password in a command that lands in your shell history or a CI
-log.
+I did that with a table and counted afterwards: everything was there. The second half is the important one. **A backup that has never been restored is a hope.** Put a date in your calendar.
 
-## Creating a database and a scoped user
+And: a copy of the data on a second server isn't a backup. If you delete a table by mistake, it's gone on the copy after a second as well.
 
-```sql
-CREATE ROLE app_user WITH LOGIN PASSWORD 'secret';
-CREATE DATABASE shop OWNER app_user;
-GRANT ALL PRIVILEGES ON DATABASE shop TO app_user;
-```
+## Practice
 
-Production practice: the app user owns the schema but is **not** a superuser,
-and migrations run as a separate role with DDL rights.
+Your app runs in Compose next to the database, with `DATABASE_URL=postgresql://postgres:learn@localhost:5443/shop`. From your computer it works, in the container it doesn't. Why? And what's right?
 
-## Verifying the install
+<details>
+<summary>Answer</summary>
 
-```sql
-SELECT version();
-```
-
-Measured on the sandbox's embedded instance:
+Two mistakes. In the container, `localhost` is the app's own container, and there's no database there. And `5443` is the door **on your computer**; between containers, it's the inner port.
 
 ```
-PostgreSQL 18.6 (PGlite 0.5.14) on wasm3, compiled by emcc ...
+postgresql://postgres:learn@db:5432/shop
 ```
 
-Then prove the driver path works end to end:
-
-```js
-const { rows } = await pool.query('SELECT now() AS now, current_database() AS db');
-console.log(rows);   // [{ now: 2026-11-01T…, db: 'shop' }]
-```
-
-If that prints, everything from TCP to auth to the query planner is working.
-
-## No-install option: PGlite
-
-If you cannot install anything (CI, restricted sandbox, browser), PGlite is real
-PostgreSQL compiled to WebAssembly:
-
-```js
-import { PGlite } from '@electric-sql/pglite';
-const db = await PGlite.create();                  // in-memory
-await db.exec('create table t (id serial primary key, name text)');
-```
-
-It supports `SERIAL`, constraints, joins, transactions and indexes — it is the
-same engine, so the SQL you learn transfers. It does **not** support multiple
-concurrent client connections, replication, or extensions. For talking to it
-from a normal `pg` client, `@electric-sql/pglite-socket` exposes the real wire
-protocol on a TCP port (that is how this note set was verified).
-
-## Pitfalls
-
-- **Docker without a volume** — data disappears on `docker rm`.
-- **`localhost` inside a container** — points at the container, not the host.
-  Use the service name from `docker-compose` (`db:5432`).
-- **Copying a hosted URL locally with `sslmode=require`** — local Postgres has
-  no TLS; connection refused or handshake error.
-- **Unencoded special characters in the password** — `@`, `#`, `/` must be
-  percent-encoded in a URI.
-- **No `release()` after `pool.connect()`** — the pool drains and requests hang
-  with no error.
-- **Running migrations as the app user** in production — gives the app DDL
-  rights it does not need.
-- **Committing `.env`** — the single most common leaked credential.
+</details>
 
 ## Cheat sheet
 
 ```
-docker run -d --name pg -e POSTGRES_PASSWORD=x -e POSTGRES_USER=dev \
-  -e POSTGRES_DB=shop -p 5432:5432 -v pg-data:/var/lib/postgresql/data postgres:16
-
-URI   postgresql://user:pass@host:5432/db?sslmode=disable
-      (hosted: sslmode=require, password percent-encoded)
-
-psql  \dt \d table \di \x \timing \i file.sql \q
-      psql "$DATABASE_URL" -c "select 1"
-      pg_dump "$DATABASE_URL" > backup.sql
-
-pool  new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: 5000 })
-      total connections = processes × max
-
-check SELECT version(); SELECT now();
+postgres:17-alpine            always with a version
+"127.0.0.1:5443:5432"         not open to everybody
+password only counts for an empty volume    → ALTER ROLE, or down -v
+from 18 on: volume to /var/lib/postgresql
+container to container: db:5432              your computer: 127.0.0.1:5443
+@ in the password → %40
+the app gets a role of its own + ALTER DEFAULT PRIVILEGES
+pg_dump, and also pg_restore!
 ```
 
 ---
 
-[← 02. Tables, Relationships & Joins](./02-tables-relationships-joins.md) · [15b index](./README.md) · **Next:** [04. Prisma Schema & Migrations](./04-prisma-schema-and-migrations.md) →
+[← 02. Tables and joins](./02-tables-relationships-joins.md) · [15b index](./README.md) · **Next:** [04. Prisma: tables and migrations](./04-prisma-schema-and-migrations.md) →

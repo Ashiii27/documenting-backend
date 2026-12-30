@@ -1,171 +1,127 @@
 # 01. Why We Need Databases
 
-> A file on disk already persists data. So why does every production service
-> end up with a database?
+> "Why a database? I write it to a file, that works." It does. Until two people come at the same time.
 
-## The honest starting point
+## 1. Try it: a file against a database
 
-For a lot of things, a file *is* the right answer:
+[`file-or-database.mjs`](./examples/file-or-database.mjs) saves 50 orders that arrive at the same moment. Once in a JSON file, once in SQLite, a small database that's built into Node:
 
-| Situation | Use a file |
+```console
+$ node file-or-database.mjs
+50 orders at once    file: 1 left, 0 errors    database: 50 left
+```
+
+49 customers have paid, and nobody knows about them. **No error**, nothing in the log. The same in Python, where the writing really happens in parallel. I ran it five times:
+
+```console
+$ python3 file-or-database.py
+50 orders at once    file: 8 left, 29 errors    database: 50 left, 0 errors
+$ python3 file-or-database.py
+50 orders at once    file: broken, 39 errors    database: 50 left, 0 errors
+```
+
+Three times, 8 or 9 orders were left. Twice, the file itself was broken: two had written into it at the same moment. Then all the older orders are gone, too.
+
+## 2. Why?
+
+```mermaid
+sequenceDiagram
+  participant A as Ada's order
+  participant F as orders.json
+  participant B as Bob's order
+  A->>F: read → [ ]
+  B->>F: read → [ ]
+  A->>F: write → [Ada]
+  B->>F: write → [Bob]
+  Note over F: Ada is gone
+```
+
+Both read the same old version. Whoever writes last wins. This is called a **lost update**, and you'll meet it again and again: with files, with caches, and [even with databases](../../Express/16-database-to-express/03-service-layer.md), if you use them wrongly.
+
+The database does it differently. You don't say "here's the whole list, save it", but "**add this**". And it does these requests in an orderly way.
+
+## 3. What else you get
+
+**Finding.** One order among 200,000, in milliseconds:
+
+| | Node | Python |
+|---|---|---|
+| file: read and search | 100 | 1852 |
+| database, without index | 12 | 107 |
+| database, with index | **0.02** | **0.16** |
+
+An **index** is like the one at the back of a book: you don't leaf through it all, you look up the page. [Topic 22](../22-databases-in-depth/01-indexes-and-query-plans.md) shows how it works.
+
+**Refusing.** The database knows a few rules of its own and doesn't let anybody break them:
+
+```
+database refuses -500: CHECK constraint failed: cents > 0
+```
+
+Why's that better than an `if` in your code? Because it holds for **everybody**: for your app, for the second app, for the script that a colleague writes at midnight, and also if two come at once.
+
+**Surviving a power cut.** If the power fails while a file is being written, you have half a file. A database first writes down what it's going to do, in a kind of diary, and only then does it. After the restart, it looks into the diary, and finishes or undoes what was in progress.
+
+**All or nothing.** Take money from one account, add it to the other: both happen, or neither. That's a **transaction**.
+
+**Asking questions you didn't know yesterday.** "How much did people from Bremen spend in March?" That's one line of SQL. With files, it's a small program.
+
+## 4. When is a file the right choice?
+
+Quite often!
+
+- settings (`.env`, `config.json`)
+- things written by people and kept in Git
+- pictures, videos, PDFs. They don't belong in the database at all: file in a [file store](../../BeyondREST/26-realtime-webhooks-uploads/), and only its address in the database
+- logs: append only, never change
+
+The question that decides: **do several write at the same time, or do I have to search in it?** If so, take a database.
+
+## 5. In between: SQLite
+
+SQLite is a real database, with SQL, transactions and indexes. But there's no server: it's one file, and a library that knows how to deal with it. It's in every phone and every browser.
+
+| Good for | Not for |
 |---|---|
-| Config (`package.json`, `.env`) | Yes |
-| Build artefacts, caches, logs | Yes |
-| A CLI tool remembering last state | Yes |
-| One process, one writer, no concurrent readers | Yes |
-| Human-edited data | Yes |
+| learning, small tools, phone apps | several servers that share the data |
+| tests | very many people writing at once: only one may write at any time |
+| websites on **one** server, also with many visitors | |
 
-The moment two things can write at once, or you need to ask a question the file
-format cannot answer cheaply, the file stops being a database and becomes a
-liability.
+⚠️ In a container without a [volume](../../Operations/28-docker-cicd-deployment/), the file is gone after the next update. This applies to all databases, but with SQLite many don't think of it.
 
-## What a database actually provides
+## Things people get wrong
 
-### 1. Durability on purpose
+- **"I only have few visitors."** Two are enough. One person who double-clicks is enough.
+- **Checking in the app that an email is unique.** Between looking and saving, there's a gap. Only a rule in the database (`UNIQUE`) closes it.
+- **Money as a decimal number.** `0.1 + 0.2` isn't `0.3`. Take whole cents.
+- **A backup that nobody ever restored.** That's not a backup, it's a hope.
 
-`fs.writeFile` gives you no guarantees about *when* bytes hit the disk. Power
-loss after the write call but before the OS flushes can leave you with a
-truncated file. Databases use write-ahead logging: they record intent, flush
-that, and only then mutate the main structure. If the process dies mid-write,
-recovery replays or discards the log. You never see a half-written row.
+## Practice
 
-### 2. Concurrency without lost updates
+1. Run the example. Change 50 to 2. Is the file right now?
+2. A friend suggests: "I'll put `await` in front of each save, so they come one after the other." When does that help, and when doesn't it?
 
-This is the one that bites first. Here is a JSON file used as a counter, with
-three concurrent callers doing the classic read-modify-write:
+<details>
+<summary>Answers</summary>
 
-```js
-async function incrementFile() {
-  const { value } = JSON.parse(await readFile('counter.json', 'utf8'));
-  await delay(50);                          // any await between read and write
-  await writeFile('counter.json', JSON.stringify({ value: value + 1 }));
-}
+1. No: 1 left. Two are enough.
+2. It helps inside **one** loop. But orders come from different requests, and they don't wait for each other. You'd need a queue for the whole program. And as soon as the program runs twice (two servers, or during an update), that doesn't help either, because the two queues know nothing of each other.
 
-await Promise.all([incrementFile(), incrementFile(), incrementFile()]);
-```
-
-Measured:
-
-```
-file after 3 concurrent increments : 1 (expected 3)
-postgres after 3 concurrent increments: 3 (expected 3)
-```
-
-Two increments vanished. Every caller read `0`, every caller wrote `1`. Nothing
-errored, nothing warned — the data is just gone. This is a **lost update**, and
-in a file it is silent and routine.
-
-The Postgres version used a single statement (`SET value = value + 1`), which
-the database executes atomically. Even with plain read-modify-write, a database
-gives you the tools to fix this (`SELECT … FOR UPDATE`, transactions, optimistic
-versioning) — a file gives you nothing.
-
-> This demo ran in one Node process. Across processes it is worse: the file can
-> be *corrupted*, not merely stale, because two writers interleave at the byte
-> level.
-
-### 3. Querying without loading everything
-
-A file forces you to load and filter in application code — `O(n)` on every
-request. A database maintains indexes, so `WHERE email = $1` is a lookup, not a
-scan. The difference is invisible at 100 rows and fatal at 10 million.
-
-### 4. Constraints instead of conventions
-
-The most underrated feature. A database refuses to store states your
-application considers impossible:
-
-```
-duplicate key value violates unique constraint "users_email_key"
-violates check constraint "users_name_check"
-violates foreign key constraint "posts_user_id_fkey"
-null value in column "name" of relation "users" violates not-null constraint
-```
-
-Those four lines are real output (topic [15b](../15b-postgresql-prisma/)).
-Every one is a bug that would have silently corrupted a file-based store. With
-constraints in the schema, an application bug becomes a 500 in development
-instead of bad data in production for six months.
-
-Unique indexes also do something application-level checks cannot: they are
-correct under concurrency. `if (!await userExists(email)) { await create() }`
-has a race window; `UNIQUE` does not.
-
-### 5. The rest of the list
-
-- **Transactions** — all-or-nothing across multiple tables (money moves,
-  order + inventory)
-- **Access control** — per-user grants, audited access
-- **Backups and replication** — a file gets `cp`, a database gets point-in-time
-  recovery
-- **Scale-out** — connection pooling, replicas, partitioning
-- **Ecosystem** — migrations, admin UIs, ORMs, monitoring
-
-## What you pay
-
-Databases are not free:
-
-| Cost | Detail |
-|---|---|
-| Operational surface | A server to run, back up, upgrade, monitor |
-| Schema discipline | Changing shape later means a migration |
-| Network latency | A query is a round trip (~0.1–1 ms local, more remote) |
-| Cognitive load | Transactions, indexes, isolation levels, N+1 |
-| Money | Managed instances cost more than a disk |
-
-This is why SQLite exists: most of the guarantees, none of the server. If your
-app is one process on one machine, SQLite is a real database and probably the
-right one.
-
-## The decision
-
-```
-Do more than one writer touch this data?          ── no ──► file is fine
-        │ yes
-        ▼
-Do you need to query it in more than one way?     ── no ──► key-value store
-        │ yes
-        ▼
-Do the relationships matter (references,
-invariants, "never orphan a post")?               ── yes ─► relational DB
-        │ no
-        ▼
-Are documents the natural unit (a post with
-its comments, fetched whole)?                     ── yes ─► document DB
-```
-
-Notice the question is never "which database is fastest". It is always "what
-shape is my data, and who else is writing it".
-
-## Pitfalls
-
-- **"It works in dev"** — a single-user dev machine never triggers concurrency
-  bugs. Test with load, or design for concurrency from the start.
-- **Using the production database as a queue** — polling a table for work is a
-  trap at scale; use a real queue (or at least `SKIP LOCKED`).
-- **Storing money in a float** — use `NUMERIC`/`DECIMAL` (Postgres) or integer
-  minor units. `0.1 + 0.2` problems are real and permanent.
-- **Trusting the client** — validation in the frontend is UX. Validation in the
-  database is correctness. You need both, and they are not the same check.
-- **No backup restore test** — an untested backup is a rumour.
-- **Modelling in the app and hoping the DB agrees** — if the invariant matters,
-  encode it as a constraint.
+</details>
 
 ## Cheat sheet
 
 ```
-File          → config, logs, caches, single-writer CLI state
-SQLite        → embedded relational; mobile, desktop, small services, tests
-Postgres      → default general-purpose relational choice
-MongoDB       → documents are the unit; evolving shapes; hierarchical data
-Redis         → cache, sessions, rate limits, queues — not your system of record
+file       settings, pictures, logs. One writes, nobody searches
+SQLite     a real database in one file. One server, or an app
+server     PostgreSQL, MySQL, … several apps, many at once
 
-Lost update   → two writers, read-modify-write, silent data loss
-Constraints   → UNIQUE / CHECK / NOT NULL / FOREIGN KEY = invariants enforced
-                by the only component that sees all writers
-Transactions  → all-or-nothing; needed whenever two rows must agree
+lost update      two read the same, both write. No error!
+index            finds without reading everything
+constraint       a rule that nobody can get around
+transaction      all or nothing
 ```
 
 ---
 
-[← 14. Data Persistence Concepts](./README.md) · **Next:** [02. SQL vs NoSQL](./02-sql-vs-nosql.md) →
+[← 14 index](./README.md) · **Next:** [02. SQL and NoSQL](./02-sql-vs-nosql.md) →

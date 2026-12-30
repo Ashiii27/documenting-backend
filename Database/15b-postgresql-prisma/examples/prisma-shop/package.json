@@ -1,0 +1,13 @@
+{
+  "name": "prisma-shop",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "setup": "prisma migrate deploy && prisma generate",
+    "demo": "node demo.mjs",
+    "traps": "node traps.mjs"
+  },
+  "dependencies": { "@prisma/adapter-pg": "^7.10.1", "@prisma/client": "^7.10.1" },
+  "devDependencies": { "prisma": "^7.10.1" }
+}

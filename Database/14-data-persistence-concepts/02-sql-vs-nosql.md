@@ -1,162 +1,149 @@
 # 02. SQL vs NoSQL (Overview)
 
-> Two data models, not two religions. The differences are concrete and they
-> show up in your code within a week.
+> "NoSQL is faster." "SQL doesn't scale." You'll hear both in your first week. Neither is true like that.
 
-## The two models in one picture
+## 1. A shop, told twice
 
-```
-RELATIONAL (SQL)                        DOCUMENT (NoSQL)
-┌─────────────────────────┐             ┌─────────────────────────┐
-│ users                   │             │ users (collection)      │
-│ ┌────┬───────┬────────┐ │             │ ┌─────────────────────┐ │
-│ │ id │ name  │ email  │ │             │ │ { _id, name, email, │ │
-│ ├────┼───────┼────────┤ │             │ │   address: {...},   │ │
-│ │ 1  │ Ada   │ a@x.io │ │             │ │   tags: [...] }     │ │
-│ │ 2  │ Grace │ g@x.io │ │             │ └─────────────────────┘ │
-│ └────┴───────┴────────┘ │             │   one document = one    │
-│                         │             │   complete aggregate    │
-│ posts                   │             └─────────────────────────┘
-│ ┌────┬─────────┬───────┐│
-│ │ id │ user_id │ title ││              -> related data is either
-│ ├────┼─────────┼───────┤│                 EMBEDDED (inside the doc)
-│ │ 1  │ 1       │ hello ││                 or REFERENCED (an _id)
-│ └────┴─────────┴───────┘│
-└─────────────────────────┘
-   rows joined at query time          documents fetched as a unit
-```
+**As tables (SQL).** Each thing is in the database exactly once. Numbers connect them:
 
-**SQL**: data is normalised into tables; relationships are foreign keys; you
-reassemble shape at read time with `JOIN`.
+| people: id | name |
+|---|---|
+| 1 | Ada |
+| 2 | Bob |
+| 3 | Cem |
 
-**NoSQL / document**: data is stored in the shape you read it; related data is
-embedded when it belongs together, referenced when it is large or shared.
+| orders: id | person_id | item | cents |
+|---|---|---|---|
+| 1 | 1 | tea | 500 |
+| 2 | 1 | cup | 900 |
+| 3 | 2 | tea | 500 |
 
-## Same data, two shapes
-
-Relational — one query, one row per user with an aggregate:
-
-```sql
-SELECT u.name, COUNT(p.id) AS posts, COALESCE(SUM(p.views), 0) AS views
-FROM users u
-LEFT JOIN posts p ON p.user_id = u.id
-GROUP BY u.id, u.name
-ORDER BY u.name;
-```
-
-Real output from topic 15b's dataset:
-
-```
- name  | posts | views
--------+-------+-------
- Ada   |     2 |   165
- Alan  |     0 |     0
- Grace |     1 |   300
-```
-
-Note `Alan | 0 | 0` — a user with no posts still appears, because `LEFT JOIN`
-plus `COALESCE` expresses "zero is meaningful". Getting that right in every
-query is the daily tax of the relational model.
-
-Document — the same relationship, embedded, so it is one read with no join:
+**As documents (one kind of NoSQL).** What belongs together is together:
 
 ```js
-{ _id: ObjectId('...'), name: 'Ada', posts: [
-    { title: 'hello', views: 100 },
-    { title: 'world', views: 65 }
-] }
+{ _id: 1, name: 'Ada', orders: [{ item: 'tea', cents: 500 }, { item: 'cup', cents: 900 }] }
+{ _id: 2, name: 'Bob', orders: [{ item: 'tea', cents: 500 }] }
 ```
 
-Here `Alan` is simply a document with `posts: []`. The "zero" case stops being
-a query problem.
+Think of an office. Tables are card indexes: one for people, one for orders, and each card says where to continue. Documents are folders: in Ada's folder is everything about Ada.
 
-## The comparison that matters
+## 2. Two questions, two winners
 
-| Dimension | SQL (Postgres, MySQL) | Document (MongoDB) |
-|---|---|---|
-| Schema | enforced at write (`ALTER TABLE` to change) | enforced by app / Mongoose (schema-on-read) |
-| Relationships | foreign keys + `JOIN` | embedding or `ref` + populate / `$lookup` |
-| Multi-row atomicity | native, mature (`BEGIN … COMMIT`) | multi-document transactions exist (4.0+) but are the exception, not the idiom |
-| Query flexibility | arbitrary — the query planner handles what you did not anticipate | great for the access patterns you designed for; awkward across collections |
-| Scaling | vertical primarily; read replicas; sharding exists but is work | horizontal sharding built in |
-| Data shape change | migration required | old and new shapes coexist |
-| Integrity guarantees | strong by default | opt-in (schema validation, unique indexes) |
-| Best fit | related, query-heavy, correctness-critical | hierarchical, self-contained documents, high write volume |
+**"Show me everything about Ada."** With folders: open one folder, done. With card indexes, you have to put cards together (a `JOIN`).
 
-## Three myths worth killing
+**"How much tea did we sell?"** With card indexes: go through one box. With folders: open **all the folders** and leaf through each one.
 
-**"NoSQL is faster."** For a single document fetch, yes — no join, no planner.
-For "all users who posted in the last week, with their post counts, sorted",
-a relational database with an index will usually beat a Mongo aggregation.
-Speed follows access pattern, not category.
+[`shapes.mjs`](./examples/shapes.mjs) does both. The point is this:
 
-**"SQL doesn't scale."** Postgres runs multi-terabyte systems. The reason
-people say this is that *sharding* document stores is easier than sharding
-Postgres — but most apps never shard; they scale reads with replicas.
+> Documents are built for **one** question, and that one is easy. Tables are built for **all** questions, and each one is a bit of work.
 
-**"Schemaless means no schema."** It means the schema lives in your code and in
-your data's history rather than in the database. You still have one; it is just
-unenforced, which is why Mongoose exists (topic [15](../15-mongodb-mongoose/)).
+If you know exactly today how you'll read the data for the next few years, documents are great. Usually, you don't know.
 
-## The convergence you should know about
+## 3. What if something changes?
 
-The two worlds borrowed from each other, and the line is blurrier than the
-2020s marketing suggested:
+The tea is now called "green tea".
 
-- Postgres has `JSONB`: store a document, index it, query into it, still get
-  transactions. `SELECT * FROM events WHERE payload->>'type' = 'signup'`
-- MongoDB has schema validation (`$jsonSchema`), multi-document transactions,
-  and `$lookup` (joins).
-- Both have full-text search, geospatial indexes, and change streams/`LISTEN`.
+```mermaid
+flowchart LR
+  subgraph t["tables"]
+    a["products<br/>1 row"] --> b["changed everywhere"]
+  end
+  subgraph d["documents with copies"]
+    c["200,000 orders,<br/>each with the name"] --> e["change all of them,<br/>or live with two names"]
+  end
+  class b good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+```
 
-So "which model" is often really "which *default* do I want for my data" — not
-which features exist.
+Storing each fact only once is called **normalising**. It's not a law. An invoice, for example, **must** keep the old name and the old price. That's not a copy but a different fact: "that's what it was called when it was bought".
 
-## ACID vs BASE, briefly
+## 4. NoSQL is more than documents
 
-| | ACID (typical SQL) | BASE (typical NoSQL marketing) |
-|---|---|---|
-| A | Atomic — all or nothing | Basically Available |
-| C | Consistent — invariants hold | Soft state |
-| I | Isolated — concurrent txns don't interfere | Eventually consistent |
-| D | Durable | — |
+The word only says what it's not. Behind it are very different things:
 
-Reality check: MongoDB defaults to reading from the primary with strong
-consistency, and Postgres allows `READ COMMITTED` reads that are not
-serialisable. Neither label tells you what a specific query will observe. Read
-the isolation documentation for the operation you are writing.
+| Kind | Like | Examples | Used for |
+|---|---|---|---|
+| Documents | folders | MongoDB, Firestore | contents of varying shape |
+| Key and value | a cloakroom: number in, coat out | Redis, DynamoDB | cache, sessions |
+| Wide columns | huge tables across many computers | Cassandra | messages, measurements |
+| Graph | a network of threads | Neo4j | who knows whom, over five corners |
+| Search | the index of a book | Elasticsearch, OpenSearch | full text search |
 
-## Pitfalls
+## 5. Four myths
 
-- **Choosing a document store to avoid designing a schema.** You will design
-  it, three months later, inside your controllers, with no migration path.
-- **Embedding things that grow without bound.** A document has a 16 MB limit in
-  MongoDB. An array that gains one element per request will hit it.
-- **Joining in application code because "NoSQL has no joins".** That is the N+1
-  problem (see [04](./04-orm-odm-concept.md)), and it is slower than the join
-  you were avoiding.
-- **Assuming transactions are unavailable in Mongo.** They exist; they are just
-  slower and rarer, so design so you do not need them.
-- **Assuming SQL forces normalisation.** Denormalising a read-heavy reporting
-  table is normal practice.
+**"NoSQL is faster."** At what? One folder by its number: yes, hardly any work. The question about tea: rather not. And an index makes more of a difference than the kind of database: in [note 1](./01-why-we-need-databases.md), it was 600 times.
+
+**"SQL doesn't scale."** One PostgreSQL server on a good computer does thousands of queries per second. That's enough for far more companies than you'd think. What's true: spreading **writing** over many computers is easier with some NoSQL databases, because they were built for it.
+
+**"NoSQL has no schema."** It does. It's only written elsewhere: in your code, spread over all the places that read the data. After two years, there are four kinds of documents in there, and each place has to cope with all of them.
+
+**"NoSQL has no transactions."** MongoDB has had them since 2018, also across several documents. They're just not the normal case there.
+
+## 6. They've moved closer together
+
+PostgreSQL can store JSON, search in it, and put an index on it:
+
+```sql
+SELECT * FROM products WHERE details @> '{"colour": "green"}';
+```
+
+And MongoDB can check a schema and put documents together (`$lookup`). So today, the question is rather: **what do I do most of the time?**
+
+A common mixture: everything that has rules and connections, in proper columns. What's different for each row (the properties of a product: shoe size here, screen size there), in **one** JSON column.
+
+## 7. ACID, CAP and other capital letters (For later)
+
+You'll need these in interviews:
+
+**ACID** is the promise of a transaction:
+
+| | In plain words |
+|---|---|
+| **A**tomicity | all or nothing |
+| **C**onsistency | the rules hold before and after |
+| **I**solation | others don't see anything half-finished |
+| **D**urability | done means done, even after a power cut |
+
+⚠️ "Isolation" has several levels, and by default you don't get the strictest one. [Topic 22](../22-databases-in-depth/02-transactions-and-isolation.md) shows what gets through.
+
+**CAP** says: if the network between two parts of a database is broken, it has to choose. Either it says "I can't answer right now" (consistent), or it answers with possibly old data (available). It's **not** "choose two of three": broken networks aren't something you can choose not to have.
+
+**Eventually consistent** means: a copy may lag behind a little. You change your name, load the page again, and it's still the old one. For likes, that's fine. For account balances, it's not. This happens with SQL too, as soon as you read from [copies](../../SystemDesign/32-system-design/).
+
+## Practice
+
+Which would you choose, and why?
+
+1. An online bank
+2. A cache for weather data that's valid for ten minutes
+3. A tool for forms where every customer invents their own fields
+4. A chat with billions of messages, always read as "the last 50 of this conversation"
+
+<details>
+<summary>Answers</summary>
+
+1. SQL. Many rules, everything's connected, all or nothing.
+2. Key and value (Redis). One question, one key, and it may get lost.
+3. Both work. Documents, or PostgreSQL with one JSON column for the invented fields. The second is often better, since customers, bills and rights are normal tables.
+4. At the start, SQL without problems: an index on `(conversation, time)` answers exactly this question. With billions, it becomes a case for wide columns: a single, well-known question, and very much writing. Discord, for example, went from MongoDB to Cassandra to ScyllaDB.
+
+</details>
 
 ## Cheat sheet
 
 ```
-Need strong multi-table invariants, ad-hoc queries, reporting?
-    → relational
-Data is a tree/document you always fetch whole, shape varies per record?
-    → document
+tables      each fact once. All questions possible, some work for each
+documents   what belongs together is together. Easy for one question
 
-Related data belongs together & is bounded   → embed
-Related data is shared, large, or unbounded  → reference (ref + populate)
+things with many connections and rules    → tables
+always read as a whole, varying shape     → documents
+a bit of both                             → PostgreSQL with a JSON column
 
-"0 related rows" is meaningful                → LEFT JOIN + COALESCE
-                                                (embedding: just an empty array)
-
-Postgres JSONB = document flexibility + relational guarantees
+ACID     the promise of a transaction
+CAP      only matters when the network is broken
+eventually consistent    may lag behind a little
 ```
 
 ---
 
-[← 01. Why We Need Databases](./01-why-we-need-databases.md) · [14 index](./README.md) · **Next:** [03. Choosing a Database](./03-choosing-a-database.md) →
+[← 01. Why databases?](./01-why-we-need-databases.md) · [14 index](./README.md) · **Next:** [03. Which one?](./03-choosing-a-database.md) →

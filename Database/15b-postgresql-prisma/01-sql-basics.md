@@ -1,251 +1,243 @@
 # 01. SQL Basics
 
-> Five statements cover 95% of application SQL: `SELECT`, `INSERT`, `UPDATE`,
-> `DELETE` — and `WHERE`, which is where the bugs live.
+> "Show me all the customers who don't live in Bremen." You get an answer. Bob is missing from it, and nobody notices.
 
-> **Verification:** every block below ran on real PostgreSQL 18.6 (PGlite).
-> Outputs are copied verbatim.
+**New to this?** Sections 1 to 5, and type along.
 
-## The mental model
+## 1. You say what, not how
 
-```
-database
- └── schema (default: public)
-      └── table          ← like a collection
-           ├── column    ← typed, constrained
-           └── row       ← like a document, but positional and typed
-```
-
-SQL is **declarative**: you describe the result, the planner decides how to get
-it. That is why indexes can make a query 1000× faster without changing the
-query.
-
-## Creating a table
+In JavaScript, you'd write a loop. In SQL, you describe the result:
 
 ```sql
-CREATE TABLE users (
-  id    SERIAL PRIMARY KEY,
-  name  TEXT        NOT NULL,
-  email TEXT        NOT NULL UNIQUE,
-  age   INT         CHECK (age >= 13),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+SELECT name, email
+FROM customers
+WHERE city = 'Bremen'
+ORDER BY name
+LIMIT 20;
+```
+
+It nearly reads like a sentence. *How* the database finds the rows is its own business. That's why an [index](../22-databases-in-depth/01-indexes-and-query-plans.md) can make a query a hundred times faster without anybody changing the query.
+
+⚠️ Texts go in **single** quotes. With double quotes, PostgreSQL thinks it's the name of a column:
+
+```
+SELECT * FROM customers WHERE name = "Ada"
+ERROR:  column "Ada" does not exist
+```
+
+## 2. A table is a set of rules
+
+```sql
+CREATE TABLE products (
+  id    int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  name  text NOT NULL UNIQUE,
+  cents int  NOT NULL CHECK (cents > 0)
 );
 ```
 
-| Type | Use for |
+| Part | Means |
 |---|---|
-| `SERIAL` / `BIGSERIAL` / `GENERATED … AS IDENTITY` | auto-increment integer ids |
-| `INT` / `BIGINT` | counters, quantities |
-| `TEXT` / `VARCHAR(n)` | strings (`TEXT` + `CHECK` is the Postgres idiom) |
-| `NUMERIC(10,2)` | money — never `FLOAT` |
-| `BOOLEAN` | flags |
-| `TIMESTAMPTZ` | timestamps (always with time zone) |
-| `UUID` | external/opaque ids (`gen_random_uuid()`) |
-| `JSONB` | flexible document-shaped data, indexable |
+| `GENERATED ALWAYS AS IDENTITY` | the database gives out the numbers. In older texts: `SERIAL` |
+| `PRIMARY KEY` | what identifies the row |
+| `NOT NULL` | must be there. **Make this your normal case** |
+| `UNIQUE` | doesn't exist twice |
+| `CHECK (…)` | a rule of your own |
 
-## INSERT
+The types that you'll need in 95% of cases:
 
-```sql
-INSERT INTO users (name, email, age) VALUES ('Ada', 'ada@x.io', 36);
-```
+| For | Take | Not |
+|---|---|---|
+| text | `text` | `varchar(255)`: the 255 has no advantage in PostgreSQL |
+| whole numbers | `int`, `bigint` (over 2 billion) | |
+| money | `int` in cents, or `numeric(12,2)` | `float`: `0.1 + 0.2` is `0.30000000000000004` |
+| a moment | `timestamptz` | `timestamp`: doesn't know which time zone |
+| a day | `date` | `timestamptz`: a birthday has no time |
+| yes or no | `boolean` | `0` and `1` |
+| things of varying shape | `jsonb` | `json` |
 
-`RETURNING` gives you the generated values back in one round trip — the SQL
-equivalent of getting the created document from an ORM:
+[More about types that hurt](../22-databases-in-depth/06-column-types-that-bite.md).
 
-```sql
-INSERT INTO users (name, email) VALUES ('new', 'new@x.io') RETURNING id, email;
-```
-
-Measured:
-
-```
-[{"id":4,"email":"new@x.io"}]
-```
-
-Insert many:
+## 3. The four commands
 
 ```sql
-INSERT INTO users (name, email) VALUES ('a','a@x.io'), ('b','b@x.io');
+INSERT INTO customers (name, email) VALUES ('Dora', 'dora@example.com') RETURNING id;
+SELECT name FROM customers WHERE id = 1;
+UPDATE products SET cents = cents + 50 WHERE name = 'tea';
+DELETE FROM orders WHERE id = 2;
 ```
 
-## SELECT
+- **`RETURNING`** gives you the new number straight away, with no second query.
+- **`cents + 50`** is calculated by the database. If you fetch the number, add to it in your program and write it back, [you lose changes](../14-data-persistence-concepts/01-why-we-need-databases.md).
 
-```sql
-SELECT id, name, email FROM users WHERE age >= 18 ORDER BY name ASC LIMIT 10 OFFSET 0;
-```
-
-The clauses always appear in this order, even though they *execute* differently:
-
-```
-written   SELECT … FROM … JOIN … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT
-executed  FROM → JOIN → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT
-```
-
-That mismatch explains a classic error: you cannot use a `SELECT` alias inside
-`WHERE` (it does not exist yet), but you can inside `ORDER BY`.
-
-Useful predicates:
-
-```sql
-WHERE name ILIKE '%ada%'                  -- case-insensitive LIKE (Postgres)
-WHERE email IS NOT NULL
-WHERE age BETWEEN 18 AND 65
-WHERE id IN (1, 2, 3)
-WHERE created_at > now() - interval '7 days'
-WHERE deleted_at IS NULL                  -- "not deleted" pattern
-```
-
-**NULL is not a value**, it is the absence of one. `NULL = NULL` is `NULL`
-(not true). Use `IS NULL` / `IS NOT NULL`. This bites in three places:
-comparisons, `NOT IN` with a NULL in the list, and `SUM()` over no rows
-(`NULL`, not 0 — use `COALESCE`).
-
-## UPDATE
-
-```sql
-UPDATE users SET age = 37 WHERE email = 'ada@x.io';
-UPDATE users SET age = age + 1 WHERE id = 1 RETURNING id, age;
-```
-
-`SET age = age + 1` is atomic: the database does the read-modify-write under a
-lock, so concurrent updates do not lose increments. This is exactly the failure
-mode that a JSON file cannot avoid ([14/01](../14-data-persistence-concepts/01-why-we-need-databases.md)).
-
-> Forgetting `WHERE` updates every row. Type the `WHERE` first, then the `SET`.
-
-## DELETE
-
-```sql
-DELETE FROM users WHERE id = 4 RETURNING id;
-```
-
-Real applications mostly **soft delete** instead:
-
-```sql
-UPDATE users SET deleted_at = now() WHERE id = 4;
--- and every query filters: WHERE deleted_at IS NULL
-```
-
-That keeps history and referential integrity, at the cost of remembering the
-filter everywhere (a view or a partial index helps).
-
-## Aggregates
-
-```sql
-SELECT COUNT(*) AS total FROM users;
-SELECT COUNT(*) AS posts, COALESCE(SUM(views), 0) AS views FROM posts WHERE user_id = 1;
-```
-
-Grouped aggregate, measured:
-
-```
- name  | posts | views
--------+-------+-------
- Ada   |     2 |   165
- Alan  |     0 |     0
- Grace |     1 |   300
-```
-
-`COALESCE(SUM(...), 0)` matters: `SUM` over zero rows returns `NULL`, not `0`,
-so a user with no posts would otherwise serialise as `null` in your JSON.
-
-Common ones: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `ARRAY_AGG`, `STRING_AGG`.
-
-## Parameters — never interpolate
-
-```js
-// ✗ catastrophic
-await pool.query(`SELECT * FROM users WHERE email = '${email}'`);
-
-// ✓ bound parameter
-await pool.query('SELECT * FROM users WHERE email = $1', [email]);
-```
-
-With `email = "' OR '1'='1"` the first version returns every row; the second
-searches for that literal string. Parameter binding is also why `pg` can reuse
-the query plan.
-
-`pg` numbers its placeholders positionally (`$1`, `$2`), and you pass values in
-an array. Prisma does the same thing internally.
-
-## Upsert
-
-```sql
-INSERT INTO users (email, name) VALUES ('a@x.io', 'Ada')
-ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
-RETURNING *;
-```
-
-`EXCLUDED` is the row you tried to insert. `ON CONFLICT DO NOTHING` is the
-idempotent-insert pattern.
-
-## Transactions, in one paragraph
+⚠️ **`UPDATE` and `DELETE` without `WHERE` hit all the rows.** Without asking. If you type something by hand, do it like this:
 
 ```sql
 BEGIN;
-UPDATE accounts SET balance = balance - 100 WHERE id = 1;
-UPDATE accounts SET balance = balance + 100 WHERE id = 2;
-COMMIT;   -- or ROLLBACK;
+DELETE FROM order_items;        -- DELETE 4   ← oh. I wanted one
+ROLLBACK;                       -- nothing has happened
 ```
 
-Either both statements happen or neither does. Without a transaction, a crash
-between them destroys money. Details and a measured rollback in
-[02](./02-tables-relationships-joins.md).
+After `BEGIN`, it's only final with `COMMIT`. Look at the number after `DELETE` first.
 
-## Running queries from Node
+**The numbers have gaps.** After a few failed attempts, Dora got number 7, though there were only three customers. A number that has been given out doesn't come back, even if the `INSERT` fails. That's intended. So never calculate "how many customers do we have?" from the highest number, and don't take it for invoices, which in many countries must have no gaps.
+
+## 4. ⚠️ NULL: "I don't know"
+
+We don't know Bob's city. So it says `NULL` there. That's not empty and not 0, it's **unknown**.
+
+```sql
+SELECT name FROM customers WHERE city <> 'Bremen';
+```
+```
+(0 rows)
+```
+
+Bob doesn't live in Bremen, does he? The database says: "I don't know." And `WHERE` only takes what's certainly true.
+
+```sql
+SELECT name FROM customers WHERE city IS DISTINCT FROM 'Bremen';   -- Bob
+```
+
+| | Result |
+|---|---|
+| `NULL = NULL` | NULL (unknown). Not true! |
+| `city = NULL` | never finds anything. Write `city IS NULL` |
+| `'a' \|\| NULL` | NULL: the whole text is gone |
+| `sum(cents)` over nothing | NULL, not 0. Write `coalesce(sum(cents), 0)` |
+| `UNIQUE` | allows many `NULL`s |
+
+And the nastiest one: in which of these cities do we have nobody?
+
+```sql
+… WHERE city NOT IN (SELECT city FROM customers);        -- (0 rows)
+… WHERE NOT EXISTS (SELECT 1 FROM customers c WHERE c.city = v.city);   -- Berlin
+```
+
+A single `NULL` in the list, and `NOT IN` **never** finds anything again. It works for years, until the first customer without a city comes along. So always take `NOT EXISTS`.
+
+## 5. Counting and adding up
+
+```sql
+SELECT city, count(*) AS customers
+FROM customers
+GROUP BY city
+HAVING count(*) > 1;
+```
+
+`GROUP BY` puts the rows in piles, and `count` counts each pile. `WHERE` chooses rows **before**, `HAVING` chooses piles **after**.
+
+That becomes clear if you know the order in which a query is thought through:
+
+```mermaid
+flowchart LR
+  a["FROM<br/>JOIN"] --> b["WHERE"] --> c["GROUP<br/>BY"] --> d["HAVING"] --> e["SELECT"] --> f["ORDER<br/>BY"] --> g["LIMIT"]
+```
+
+You write `SELECT` first, but it comes fifth. This explains two error messages that everybody gets sooner or later:
+
+```
+SELECT name AS n FROM customers WHERE n = 'Ada'
+ERROR:  column "n" does not exist            -- WHERE is before SELECT: there's no n yet
+
+SELECT name, count(*) FROM customers
+ERROR:  column "customers.name" must appear in the GROUP BY clause …   -- which of the names, then?
+```
+
+⚠️ And **without `ORDER BY` there's no order.** Not even "in the order I added them". It only looks like that until you change a row:
+
+```
+SELECT id, name FROM customers;                      -- 1 Ada, 2 Bob, 3 Cem
+UPDATE customers SET city = 'Kiel' WHERE id = 1;
+SELECT id, name FROM customers;                      -- 2 Bob, 3 Cem, 1 Ada
+```
+
+## 6. From your program
 
 ```js
-import pg from 'pg';
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-
-const { rows } = await pool.query('SELECT $1::int + $1::int AS sum, current_database() AS db', [21]);
-console.log(rows);
+const { rows } = await pool.query('SELECT name FROM customers WHERE email = $1', [email]);
 ```
 
-Measured (over the real wire protocol):
+The value goes in **separately**, with `$1`. Never like this:
 
+```js
+await pool.query(`SELECT name FROM customers WHERE email = '${email}'`);   // ❌
 ```
-[{"sum":42,"db":"postgres"}]
+
+If somebody enters `x' OR '1'='1`, they get all the customers. [SQL injection](../../Security/20-api-security/01-injection.md) is as old as the web and still happens every day.
+
+`$1` only works for **values**, not for names of tables or columns. For "sort by …", take a fixed list and look it up there.
+
+## 7. Small things that make life easier (For later)
+
+**Add or update** in one step, also correct if two come at once:
+
+```sql
+INSERT INTO customers (name, email) VALUES ('Ada L.', 'ada@example.com')
+ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
+RETURNING id, name;
 ```
 
-`pool.query` returns `{ rows, rowCount, fields }`. `rows` is always an array.
+**Give a name to parts** of a query, and read it from top to bottom:
 
-> Cast explicitly (`$1::int`) when Postgres cannot infer the type. An
-> untyped parameter in `$1 + $1` produces *could not determine data type of
-> parameter $1*.
+```sql
+WITH per_customer AS (
+  SELECT customer_id, count(*) AS orders FROM orders GROUP BY customer_id
+)
+SELECT * FROM per_customer WHERE orders > 1;
+```
 
-## Pitfalls
+**Whole numbers divide as whole numbers**: `10 / 4` is `2`. With `10 / 4.0`, you get `2.5`.
 
-- **Missing `WHERE`** on `UPDATE`/`DELETE`. Write it first, run `BEGIN` before
-  risky statements, and check `rowCount`.
-- **`SELECT *`** in application code — breaks when columns are added, ships
-  data you do not need.
-- **`LIMIT`/`OFFSET` pagination on large tables** — `OFFSET 100000` scans and
-  discards. Use keyset pagination (`WHERE id > $last ORDER BY id LIMIT 20`).
-- **String concatenation for SQL** — injection; also blocks plan caching.
-- **Trusting `COUNT(*)` on huge tables** — it is a scan in Postgres. Use
-  estimates (`reltuples`) for UI counters.
-- **`NOT IN (subquery)` with NULLs** — returns no rows at all. Use `NOT EXISTS`.
-- **Timezone-naive timestamps** — use `TIMESTAMPTZ` and store UTC.
+**Capital letters disappear.** `CREATE TABLE Customer` creates `customer`. With `"Customer"` in quotes, it stays, and from then on you have to write the quotes everywhere. So: small letters with `_`.
+
+## In your language
+
+| | Placeholder |
+|---|---|
+| Node (`pg`) | `$1, $2` |
+| Python (`psycopg`) | `%s` (but not Python's `%` or an f-string!) |
+| Go (`pgx`) | `$1, $2` |
+| Java (JDBC) | `?` |
+| C# (Npgsql) | `@name` or `$1` |
+
+## Practice
+
+In [`examples/`](./examples/), with the shop:
+
+1. All products that cost less than €10, the most expensive first.
+2. How many orders are there for each `status`?
+3. Raise all prices by 10%. Before you do: what could go wrong?
+
+<details>
+<summary>Answers</summary>
+
+```sql
+SELECT name, cents FROM products WHERE cents < 1000 ORDER BY cents DESC;
+
+SELECT status, count(*) FROM orders GROUP BY status ORDER BY status;
+
+BEGIN;
+UPDATE products SET cents = round(cents * 1.1) RETURNING name, cents;
+-- look at it. Then COMMIT or ROLLBACK
+```
+
+For 3: here, there's really no `WHERE`. But it must not run **twice**. And the old orders mustn't get more expensive: that's why the price is in `order_items` as well.
+
+</details>
 
 ## Cheat sheet
 
 ```
-CREATE TABLE t (id SERIAL PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE,
-                age INT CHECK (age >= 13), at TIMESTAMPTZ DEFAULT now())
-
-INSERT INTO t (a,b) VALUES ($1,$2) RETURNING id
-SELECT a,b FROM t WHERE c = $1 ORDER BY a DESC LIMIT 20 OFFSET 0
-UPDATE t SET a = a + 1 WHERE id = $1 RETURNING *
-DELETE FROM t WHERE id = $1
-
-aggregate  COUNT(*) · SUM(x) · AVG(x) · COALESCE(SUM(x), 0)
-upsert     ON CONFLICT (col) DO UPDATE SET a = EXCLUDED.a
-
-NULL       IS NULL / IS NOT NULL · NULL = NULL is NULL
-params     $1, $2 … + array — never template literals
+SELECT … FROM … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT
+'text' in single quotes          "name" is a column
+BEGIN … look … COMMIT / ROLLBACK when typing by hand
+NULL = unknown                   IS NULL, IS DISTINCT FROM, coalesce(x, 0)
+NOT EXISTS instead of NOT IN
+no ORDER BY = no order
+RETURNING                        the new row straight away
+$1 for values                    never put the text together yourself
 ```
 
 ---
 
-[← 15b. PostgreSQL + Prisma](./README.md) · **Next:** [02. Tables, Relationships & Joins](./02-tables-relationships-joins.md) →
+[← 15b index](./README.md) · **Next:** [02. Tables and joins](./02-tables-relationships-joins.md) →

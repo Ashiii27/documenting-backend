@@ -1,356 +1,261 @@
 # 05. CRUD with Prisma Client
 
-> `prisma.post.create(...)` instead of SQL — typed, autocompleted, and still
-> generating exactly the query you would have written.
+> `deleteMany({ where: { orderId: id } })`. Because of a typing mistake, `id` is `undefined`. The table is empty.
 
-> ## ⚠️ Not executed here
-> Prisma could not run in the build sandbox (engine downloads blocked, see
-> [04](./04-prisma-schema-and-migrations.md)). The API below is Prisma 6
-> documented behaviour with correct syntax, **not** captured output. The
-> Postgres semantics underneath it *are* verified — the SQL in
-> [01](./01-sql-basics.md) and [02](./02-tables-relationships-joins.md) ran for
-> real.
+**New to this?** Sections 1 to 4.
 
-## The client
+All the outputs are from [`demo.mjs`](./examples/prisma-shop/demo.mjs) and [`traps.mjs`](./examples/prisma-shop/traps.mjs). They also show the SQL that Prisma makes. Look at it now and then: you'll learn both at once.
+
+## 1. The four things
 
 ```js
-// src/db/prisma.mjs
-import { PrismaClient } from '@prisma/client';
+// create
+await prisma.customer.create({ data: { name: 'Cem', email: 'cem@example.com' }, select: { id: true, name: true } });
+// INSERT INTO customers (name,email,created_at) VALUES ($1,$2,$3) RETURNING id, name
 
-const globalForPrisma = globalThis;
-export const prisma = globalForPrisma.__prisma ?? new PrismaClient({
-  log: ['warn', 'error'],          // add 'query' to see the SQL
-});
-if (process.env.NODE_ENV !== 'production') globalForPrisma.__prisma = prisma;
-```
-
-One instance per process. In a script:
-
-```js
-await prisma.$connect();
-// …work…
-await prisma.$disconnect();
-```
-
-A long-running server does not need either — the client connects lazily and
-keeps a pool.
-
-## CREATE
-
-```js
-const user = await prisma.user.create({
-  data: { email: 'ada@x.io', name: 'Ada' },
-});
-// { id: 1, email: 'ada@x.io', name: 'Ada', createdAt: … }
-```
-
-Nested writes insert a parent and children in one transaction:
-
-```js
-const user = await prisma.user.create({
-  data: {
-    email: 'ada@x.io',
-    posts: {
-      create: [{ title: 'hello', views: 100 }, { title: 'world', views: 65 }],
-    },
-  },
-  include: { posts: true },          // return them too
-});
-```
-
-Connect an existing related row instead of creating one:
-
-```js
-await prisma.post.create({
-  data: { title: 'third', author: { connect: { id: 1 } } },
-});
-// or with the scalar, only if you declared authorId and used the unchecked form:
-// data: { title: 'third', authorId: 1 }
-```
-
-Bulk insert:
-
-```js
-const result = await prisma.post.createMany({
-  data: [{ title: 'a' }, { title: 'b' }],
-  skipDuplicates: true,
-});
-// { count: 2 }
-```
-
-`createMany` returns a count, not the rows — Postgres `INSERT … RETURNING` is
-only used by `create`/`createManyAndReturn` (6.x+).
-
-## READ
-
-```js
-// by unique field — throws if missing
-const user = await prisma.user.findUnique({ where: { email: 'ada@x.io' } });
-
-// by any field — returns null
-const user = await prisma.user.findFirst({ where: { name: 'Ada' } });
-
-// list
-const posts = await prisma.post.findMany({
-  where: { views: { gte: 50 }, title: { contains: 'wor', mode: 'insensitive' } },
-  orderBy: { views: 'desc' },
+// read
+await prisma.customer.findUnique({ where: { email: 'ada@example.com' } });     // one, or null
+await prisma.customer.findMany({
+  where: { name: { contains: 'a', mode: 'insensitive' } },
+  orderBy: { id: 'desc' },
   take: 20,
-  skip: 0,
 });
+
+// change
+await prisma.product.update({ where: { id: 1 }, data: { stock: { decrement: 1 } } });
+// UPDATE products SET stock = (stock - 1) WHERE id = 1
+
+// delete
+await prisma.customer.delete({ where: { id: 3 } });
 ```
 
-`findUnique` vs `findFirst` matters: **`findUnique` only accepts unique fields**
-(`@id`, `@unique`) and is the one that can return `null` for "not found" without
-a full scan. Use it for id lookups and for upserts.
-
-### Where operators
-
-```js
-where: {
-  views: { gt: 0, lte: 100, not: 5 },
-  title: { startsWith: 'A', contains: 'do', endsWith: 's', mode: 'insensitive' },
-  createdAt: { gte: new Date('2026-01-01'), lt: new Date('2027-01-01') },
-  author: { email: { endsWith: '@x.io' } },     // filter on a relation
-  OR: [{ views: { gt: 200 } }, { title: { contains: 'urgent' } }],
-  NOT: { title: 'draft' },
-  tags: { some: { label: 'docs' } },            // to-many: some/every/none
-}
-```
-
-| Need | Operator |
+| | Finds nothing |
 |---|---|
-| `IS NULL` | `{ field: null }` |
-| `IS NOT NULL` | `{ NOT: { field: null } }` |
-| `IN` | `{ field: { in: [1, 2] } }` |
-| case-insensitive | `{ mode: 'insensitive' }` (Postgres) |
-| relation exists | `{ posts: { some: {} } }` |
+| `findUnique`, `findFirst` | `null` |
+| `findMany` | `[]` |
+| `update`, `delete` | **an error**, `P2025` |
+| `updateMany`, `deleteMany` | no error, `{ count: 0 }` |
 
-## SELECT and INCLUDE
+⚠️ `findMany` **without `take`** gets the whole table. Always give it an upper limit.
+
+## 2. ⚠️ `undefined` means "no condition"
+
+That's the worst trap in this topic, and it's hardly mentioned anywhere:
 
 ```js
-// only these columns
-await prisma.user.findMany({ select: { id: true, email: true } });
+const { emial } = { email: 'bob@example.com' };                       // a typing mistake
+await prisma.customer.findFirst({ where: { email: emial } });         // → Ada!
+```
 
-// all columns + relations
-await prisma.user.findMany({ include: { posts: true } });
+Searched for Bob, found Ada. For Prisma, `undefined` means: "leave out this condition". And without a condition, everybody matches. Imagine this in a login.
 
-// nested with options
-await prisma.user.findMany({
-  include: {
-    posts: { where: { views: { gt: 0 } }, orderBy: { views: 'desc' }, take: 3 },
-  },
+```js
+await prisma.orderItem.deleteMany({ where: { orderId: undefined } });
+```
+
+This deleted **all** the lines of all the orders. No error.
+
+```mermaid
+flowchart LR
+  a["where: { id: undefined }"] --> b["Prisma: no<br/>condition"] --> c["DELETE FROM<br/>order_items"] --> d["everything<br/>gone"]
+  class d bad
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
+Three things against it. Take all three:
+
+1. **Switch on the protection.** It's been available for a while, but it's off:
+   ```prisma
+   generator client {
+     provider        = "prisma-client"
+     output          = "../generated/prisma"
+     previewFeatures = ["strictUndefinedChecks"]
+   }
+   ```
+   With it, I got: `Invalid value for argument 'where': explicitly 'undefined' values are not allowed.`
+2. **[Check the input](../../Express/16-database-to-express/04-data-validation-zod-joi.md)** before it gets here.
+3. For **one** row, take `delete` and `findUnique`. They insist on a value.
+
+And `null` is something else: `{ city: null }` looks for customers without a city.
+
+## 3. Only fetch what you need
+
+```js
+await prisma.customer.findFirst();
+// id, name, email, city, createdAt: everything. If there's a password, that too
+```
+
+| | |
+|---|---|
+| `select: { id: true, name: true }` | only these |
+| `omit: { passwordHash: true }` | everything but this |
+| `include: { orders: true }` | everything, plus the orders |
+
+You can also leave out a field **for the whole program**, and that's a good idea for passwords:
+
+```js
+new PrismaClient({ adapter, omit: { customer: { passwordHash: true } } });
+```
+
+## 4. Connected things
+
+```js
+await prisma.customer.findMany({
+  select: { name: true, orders: { select: { items: { select: { pieces: true, product: { select: { name: true } } } } } } },
 });
 ```
+```json
+[{"name":"Ada","orders":[{"items":[{"pieces":2,"product":{"name":"tea"}},{"pieces":1,"product":{"name":"cup"}}]}]},
+ {"name":"Bob","orders":[]}]
+```
 
-`select` and `include` are mutually exclusive at the same level (nesting them is
-fine). `select` is how you avoid shipping `passwordHash` — the same discipline
-as Mongoose's `select`/`toJSON`.
+Exactly the shape that an API wants. With SQL, you'd have to build it from single rows. Prisma made four queries of it: customers, orders, items, products. Whether there are 3 customers or 300, it stays at four.
 
-## UPDATE
+The mistake is doing it in a loop:
+
+| | Queries for 102 customers |
+|---|---|
+| `for (const c of customers) await prisma.order.findMany(…)` | **103** |
+| `include: { orders: true }` | **2** |
+
+⚠️ With `include`, there's no limit either. A customer with 50,000 orders? `include: { orders: { take: 10, orderBy: { id: 'desc' } } }`.
+
+Creating also works in one go, and it's all or nothing:
 
 ```js
-// by unique field
-const user = await prisma.user.update({
-  where: { id: 1 },
-  data: { name: 'Ada L.' },
+await prisma.customer.create({ data: {
+  name: 'Ada', email: 'ada@example.com',
+  orders: { create: { items: { create: [{ productId: 1, pieces: 2, cents: 500 }] } } },
+} });
+```
+
+## 5. If two come at the same time
+
+The last pot. Ten people:
+
+```js
+// ❌ look first, then write
+const pot = await prisma.product.findUnique({ where: { id: 3 } });
+if (pot.stock < 1) throw new Error('sold out');
+await prisma.product.update({ where: { id: 3 }, data: { stock: pot.stock - 1 } });
+
+// ✅ in one step
+const { count } = await prisma.product.updateMany({
+  where: { id: 3, stock: { gt: 0 } },
+  data: { stock: { decrement: 1 } },
 });
-
-// partial update of many
-const { count } = await prisma.post.updateMany({
-  where: { views: { lt: 10 } },
-  data: { views: 10 },
-});
-
-// atomic numeric operations
-await prisma.post.update({
-  where: { id: 1 },
-  data: { views: { increment: 1 } },     // also decrement, multiply, divide
-});
-
-// atomic set-returning
-await prisma.post.update({ where: { id: 1 }, data: { views: { set: 0 } } });
+if (count === 0) throw new Error('sold out');
 ```
 
-`update` throws `P2025` if the row does not exist; `updateMany` returns
-`{ count: 0 }`. In a controller the first maps to 404:
-
-```js
-try {
-  const post = await prisma.post.update({ where: { id }, data });
-} catch (err) {
-  if (err.code === 'P2025') return res.status(404).json({ error: 'post not found' });
-}
-```
-
-### Upsert
-
-```js
-const tag = await prisma.tag.upsert({
-  where: { label: 'docs' },
-  update: {},
-  create: { label: 'docs' },
-});
-```
-
-One round trip, atomic at the database level — the same guarantee as
-`INSERT … ON CONFLICT`. `where` must be a unique field.
-
-> ⚠️ An empty `update: {}` is legal and returns the existing row unchanged. Guard
-> against empty PATCH bodies in your validation layer — the same bug that reset
-> fields in the Express app in [16/04](../../Express/16-database-to-express/04-data-validation-zod-joi.md).
-
-## DELETE
-
-```js
-const post = await prisma.post.delete({ where: { id: 1 } });      // P2025 if missing
-const { count } = await prisma.post.deleteMany({ where: { views: 0 } });
-await prisma.post.deleteMany();                                   // ⚠️ deletes everything
-```
-
-Deletes cascade according to `ON DELETE` in the schema (`onDelete: Cascade` on
-the relation). Without it, deleting a user with posts fails at the FK — the same
-error SQL gives, wrapped as `P2003`.
-
-## Pagination
-
-```js
-// offset — simple, gets slower deep
-const page = await prisma.post.findMany({ skip: 40, take: 20, orderBy: { id: 'asc' } });
-
-// cursor — stable and fast
-const page = await prisma.post.findMany({
-  take: 20,
-  skip: 1,                       // skip the cursor row itself
-  cursor: { id: lastSeenId },
-  orderBy: { id: 'asc' },
-});
-```
-
-`skip`/`take` compiles to `OFFSET`/`LIMIT`; `cursor` compiles to a `WHERE` on
-the ordering column — which is why it stays fast at page 5,000.
-
-## Transactions
-
-Two forms:
-
-```js
-// 1. sequential — all or nothing, no shared logic
-const [user, post] = await prisma.$transaction([
-  prisma.user.create({ data: { email: 'b@x.io' } }),
-  prisma.post.create({ data: { title: 'tx', authorId: 1 } }),
-]);
-
-// 2. interactive — read, decide, write
-await prisma.$transaction(async (tx) => {
-  const from = await tx.account.findUnique({ where: { id: 1 } });
-  if (from.balance < 100) throw new Error('insufficient funds');
-  await tx.account.update({ where: { id: 1 }, data: { balance: { decrement: 100 } } });
-  await tx.account.update({ where: { id: 2 }, data: { balance: { increment: 100 } } });
-});
-```
-
-Rules:
-
-- Inside an interactive transaction, **use `tx`, never `prisma`** — queries on
-  `prisma` run outside the transaction and are not rolled back.
-- Keep them short; the default timeout is 5 s (`timeout` option to change it).
-- Throwing rolls back. Catching the error *inside* the callback does not.
-
-## Error codes
-
-```js
-try {
-  await prisma.user.create({ data: { email: 'dup@x.io' } });
-} catch (err) {
-  // PrismaClientKnownRequestError
-  console.log(err.code, err.meta);
-}
-```
-
-| Code | Meaning | HTTP |
+| | Pots sold (there was one) | `stock` afterwards |
 |---|---|---|
-| `P2002` | unique constraint failed (`meta.target: ['email']`) | **409** |
-| `P2025` | record not found (`update`/`delete`) | **404** |
-| `P2003` | foreign key constraint failed | **422** |
-| `P2000` | value too long for the column | **422** |
-| `P2014` | relation violation (required relation would break) | **409** |
-| `P1001` | cannot reach the database server | 503 |
+| look first | **10** | 0 |
+| look first, **in a `$transaction`** | **9 or 10** | 0 |
+| in one step | 1 | 0 |
 
-This is the mapping the service layer encodes in
-[16/03](../../Express/16-database-to-express/03-service-layer.md) — it is the
-Prisma-shaped cousin of Postgres's `23505` → 409.
+Look at the second line. "I've put it in a transaction" doesn't help! A transaction makes sure that everything or nothing happens. That others don't get in between is a different matter. And `stock` is 0 each time, as if everything were in order.
 
-## A controller with Prisma
+If one step isn't enough: `$queryRaw` with `FOR UPDATE`, or `isolationLevel: 'Serializable'` and trying again. [Topic 22](../22-databases-in-depth/02-transactions-and-isolation.md) explains both.
+
+## 6. Transactions
 
 ```js
-export const TaskController = {
-  async list(req, res) {
-    const { limit, offset } = req.validated.query;
-    const [items, total] = await Promise.all([
-      prisma.task.findMany({ orderBy: { id: 'asc' }, take: limit, skip: offset }),
-      prisma.task.count(),
-    ]);
-    res.json({ data: items, meta: { total, limit, offset } });
-  },
-  async create(req, res) {
-    const task = await prisma.task.create({ data: req.validated.body });
-    res.status(201).location(`/api/v1/tasks/${task.id}`).json(task);
-  },
-  async update(req, res) {
-    try {
-      const task = await prisma.task.update({
-        where: { id: Number(req.params.id) },
-        data: req.validated.body,
-      });
-      res.json(task);
-    } catch (err) {
-      if (err.code === 'P2025') return res.status(404).json({ error: 'task not found' });
-      throw err;
-    }
-  },
-  async destroy(req, res) {
-    try {
-      await prisma.task.delete({ where: { id: Number(req.params.id) } });
-      res.status(204).end();
-    } catch (err) {
-      if (err.code === 'P2025') return res.status(404).json({ error: 'task not found' });
-      throw err;
-    }
-  },
-};
+await prisma.$transaction(async (tx) => {
+  await tx.product.update({ … });
+  await tx.order.create({ … });
+});
 ```
 
-## Pitfalls
+⚠️ **Only `tx` in there, never `prisma`:**
 
-- **Using `prisma` instead of `tx`** inside an interactive transaction.
-- **`findUnique` with a non-unique field** — type error at compile time, or
-  `findFirst` needed.
-- **Unbounded `findMany()`** — no `take` means the whole table, serialised into
-  memory.
-- **`createMany` returning no rows** — it returns a count.
-- **A new `PrismaClient` per request** — connection exhaustion
-  (*too many clients already*).
-- **Not handling `P2025`** — a deleted-then-deleted id becomes a 500 instead of
-  a 404.
-- **N+1 through relations** — `findMany({ include: { posts: true } })` is 2
-  queries (fine); a loop calling `prisma.post.findMany` per user is not.
-- **Assuming `@updatedAt` moves on raw SQL updates** — it is set by the client.
+```js
+await prisma.$transaction(async (tx) => {
+  await tx.product.update({ where: { id: 1 }, data: { stock: 1 } });
+  await prisma.product.update({ where: { id: 2 }, data: { stock: 1 } });    // ❌
+  throw new Error('changed my mind');
+});
+// tea: 100 (undone)     cup: 1 (stays changed!)
+```
+
+- **After 5 seconds, it's over**: `P2028`. That's good. Don't call other services in there: no emails, no payments.
+- **Catching an error and carrying on doesn't work.** After an error, PostgreSQL refuses everything else in this transaction: `25P02 current transaction is aborted`.
+
+## 7. The errors
+
+```js
+} catch (err) {
+  if (err.code === 'P2002') throw new RuleError('email_taken', 'this email is taken');
+  throw err;
+}
+```
+
+| Code | Means | In PostgreSQL |
+|---|---|---|
+| `P2002` | exists already | `23505` |
+| `P2003` | belongs to something that doesn't exist, or something still belongs to it | `23503` |
+| `P2025` | the row to change isn't there | (0 rows) |
+| `P2028` | the transaction took too long, or got no free connection in time | |
+
+⚠️ With several unique fields, you want to know which one. In version 6, it was in `err.meta.target`. In version 7 with a driver, that's empty, and it's at `err.meta.driverAdapterError.cause.constraint` (`{ index: 'customers_email_key' }`). After each big update, have a test for it.
+
+Where this translation belongs: [in one place](../../Express/16-database-to-express/03-service-layer.md), not in each route.
+
+## 8. SQL by hand
+
+For evaluations, SQL is shorter:
+
+```js
+await prisma.$queryRaw`
+  SELECT c.name, sum(i.pieces * i.cents)::int AS cents
+  FROM customers c JOIN orders o ON o.customer_id = c.id JOIN order_items i ON i.order_id = o.id
+  WHERE c.id = ${id}
+  GROUP BY c.id`;
+```
+
+It looks as if text were being put together here, but it isn't: the backticks right after `$queryRaw` make a `$1` of `${id}`. With `$queryRawUnsafe(…)`, on the other hand, it's just text, and open to [injection](../../Security/20-api-security/01-injection.md).
+
+The `::int` is there because `sum` returns a `bigint`. That becomes a `BigInt` in JavaScript, and `JSON.stringify` can't do anything with it.
+
+## Practice
+
+What's wrong here? There are four things.
+
+```js
+app.delete('/orders/:id', async (req, res) => {
+  const order = await prisma.order.findFirst({ where: { id: req.body?.id } });
+  await prisma.orderItem.deleteMany({ where: { orderId: req.body?.id } });
+  await prisma.order.delete({ where: { id: order.id } });
+  res.json(order);
+});
+```
+
+<details>
+<summary>Answer</summary>
+
+1. The number is in `req.params.id`, not in the body. So it's `undefined`, and `findFirst` takes **any** order.
+2. `deleteMany` with `undefined` empties the table with all the items.
+3. No transaction: if the second one fails, there's an order without items.
+4. Nobody checks whether this order belongs to whoever's asking. That's [the most common hole in APIs](../../Security/19-authentication-and-authorization/04-who-may-do-what.md).
+
+(And if there are no orders, `order.id` breaks: a 500 instead of a 404. That's a fifth.)
+
+Right: check the input, then `prisma.order.delete({ where: { id, customerId: req.user.id } })`. The items go by themselves because of `onDelete: Cascade`. If nothing's found: `P2025` → 404.
+
+</details>
 
 ## Cheat sheet
 
 ```
-create    create({ data }) · createMany({ data, skipDuplicates }) → { count }
-nested    data: { posts: { create: [...] } } · { connect: { id } }
-read      findUnique({ where: { id } })        ← unique fields only
-          findFirst / findMany({ where, orderBy, take, skip, cursor })
-          select { }  vs  include { }          (one or the other, per level)
-update    update({ where, data }) → P2025 if missing
-          updateMany → { count } · { increment: 1 } · upsert({ where, update, create })
-delete    delete → P2025 if missing · deleteMany → { count }
-tx        $transaction([...])  |  $transaction(async (tx) => { … use tx only … })
-errors    P2002 409 · P2025 404 · P2003 422 · P1001 503
+findUnique → null     update/delete → error P2025     …Many → count
+undefined = no condition!     strictUndefinedChecks
+always take, always select or omit
+include instead of a loop
+updateMany({ where: { id, stock: { gt: 0 } } }) → count === 0?
+$transaction: only tx, short, nothing outside. Doesn't prevent the gap
+P2002 exists already · P2003 foreign key · P2025 not there
+$queryRaw`…${x}…` is safe, $queryRawUnsafe isn't
 ```
 
 ---
 
-[← 04. Prisma Schema & Migrations](./04-prisma-schema-and-migrations.md) · [15b index](./README.md) · **Next:** [Express → 16. Connecting Database to Express](../../Express/16-database-to-express/) →
+[← 04. Prisma: tables and migrations](./04-prisma-schema-and-migrations.md) · [15b index](./README.md) · **Next topic:** [15. MongoDB and Mongoose](../15-mongodb-mongoose/) →

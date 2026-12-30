@@ -1,179 +1,136 @@
 # 04. ORM / ODM Concept
 
-> An ORM is a translator between objects in your language and rows in a table.
-> It is never free, and it is rarely the bottleneck you think it is.
+> "With an ORM, you don't need SQL any more." Until the page takes three seconds and nobody can say why.
 
-## What the words mean
+## 1. The problem it solves
 
-| Term | Stands for | Maps | Example |
-|---|---|---|---|
-| **ORM** | Object-Relational Mapper | objects ↔ **tables/rows** | Prisma, TypeORM, Sequelize, Drizzle, Hibernate |
-| **ODM** | Object-Document Mapper | objects ↔ **documents** | Mongoose |
-| **Query builder** | — | method calls ↔ SQL strings | Kysely, Drizzle, `knex` |
-| **Driver** | — | protocol ↔ JS values | `pg`, `mysql2`, `mongodb` |
-
-```
-your code
-   │  taskService.create({ title })          ← domain objects
-   ▼
-ORM / ODM                                   ← mapping, validation, relations
-   │  INSERT INTO tasks (title) VALUES ($1)  ← or a BSON document
-   ▼
-driver (pg / mongodb)
-   │  the wire protocol
-   ▼
-database
-```
-
-## The spectrum, not a binary
-
-```
-raw SQL + driver          query builder           full ORM              ODM
-──────────────────────────────────────────────────────────────────────────────►
-more control                                        more convenience
-less safety                                   more magic, more abstraction
-
-pg.query('select…', [id])   db('tasks')…      prisma.task.findUnique   Task.findById
-```
-
-All four are legitimate. Most real projects sit somewhere in the middle and
-escape downward for specific queries.
-
-## What you actually get
-
-| Feature | Concrete benefit |
-|---|---|
-| Mapping | `row.created_at` (snake_case string) becomes `task.createdAt` (Date) automatically |
-| Query API | `Task.findById(id)` instead of `SELECT * FROM tasks WHERE id = $1` |
-| Relations | `include: { posts: true }` / `populate('author')` |
-| Validation hooks | Mongoose validators; Prisma type constraints + DB constraints |
-| Migrations | `prisma migrate dev` generates versioned SQL from schema changes |
-| Parameterisation | Values are bound, never interpolated — SQL injection becomes structurally hard |
-| Typing | Prisma generates TypeScript types from the schema |
-
-That last row is worth dwelling on. Compare:
+In your program, there are objects. In the database, there are rows. Somebody has to translate:
 
 ```js
-// never do this
-await pool.query(`SELECT * FROM users WHERE email = '${email}'`);
-// email = "' OR '1'='1"  →  every user returned
+// without: you write SQL and translate the names yourself
+const { rows } = await pool.query('SELECT id, name, created_at FROM customers WHERE id = $1', [id]);
+const customer = { id: rows[0].id, name: rows[0].name, createdAt: rows[0].created_at };
+
+// with an ORM (here Prisma)
+const customer = await prisma.customer.findUnique({ where: { id } });
 ```
 
-```js
-await pool.query('SELECT * FROM users WHERE email = $1', [email]);  // bound
-await prisma.user.findUnique({ where: { email } });                 // also bound
+**ORM** means *object-relational mapper*: an interpreter between objects and tables. For documents, it's called **ODM** (Mongoose for MongoDB). As with every interpreter: practical, but you no longer hear for yourself what's being said.
+
+## 2. Four steps from close to far
+
+```mermaid
+flowchart LR
+  a["<b>driver</b><br/>pg, mysql2"] --> b["<b>SQL with types</b><br/>sqlc, jOOQ"] --> c["<b>query builder</b><br/>Kysely, Drizzle, Knex"] --> d["<b>ORM</b><br/>Prisma, Hibernate,<br/>Entity Framework"]
 ```
 
-An ORM is not what makes you safe — *parameter binding* is. ORMs just make the
-safe form the path of least resistance.
-
-## The costs, honestly
-
-### N+1 queries
-
-The classic failure. Load 50 posts, then loop for each author:
-
-```js
-const posts = await Post.findAll();
-for (const p of posts) p.author = await User.findById(p.authorId);  // 50 queries
-```
-
-51 round trips instead of 1. The relational fix is a join; the document fix is
-`populate` (topic [15](../15-mongodb-mongoose/07-populate.md)), which batches
-into a second query. An ORM will happily let you write the N+1 version — and
-lazy-loading ORMs will *do it for you*, invisibly.
-
-### Abstraction leaks
-
-Sooner or later you need `SELECT … FOR UPDATE`, a window function, a recursive
-CTE, or a bulk `COPY`. Every ORM has an escape hatch (`$queryRaw`,
-`pool.query`), and using it is not a failure — pretending you will never need
-it is.
-
-### Schema drift and "magic"
-
-- Model definitions drift from the real schema if migrations are run by hand.
-- Hooks/middleware fire at surprising times (Mongoose `pre('save')` does not run
-  on `updateOne`).
-- Errors arrive in library-specific shapes (`ValidationError`, `PrismaClientKnownRequestError`),
-  which you must map to HTTP status codes yourself.
-
-### Performance you cannot see
-
-`findMany()` with `include` may generate a query with multiple joins you never
-wrote, or a separate query per relation. Read the SQL (`DEBUG=prisma:query`,
-Mongoose `debug: true`) at least once per endpoint.
-
-## Mongoose vs Prisma, side by side
-
-| | Mongoose (ODM) | Prisma (ORM) |
+| | You write | You get |
 |---|---|---|
-| Schema lives in | JS/TS code (`new Schema({...})`) | `schema.prisma` file, a DSL |
-| Migration story | none — shape is enforced at write time | `migrate dev` generates SQL migrations |
-| Validation | rich, in the model | types + DB constraints; app-level validation is usually zod/joi |
-| Relations | `ref` + explicit `populate()` | `include`, declared in schema |
-| Raw access | `Model.collection.find()` | `$queryRaw` |
-| Typing | via generics/`@types/mongoose` | generated, first-class |
-| Mental model | "documents with rules" | "typed tables with a client" |
+| Driver | all of the SQL | full control, full responsibility |
+| SQL with types | SQL, and code is made from it | mistakes in SQL are noticed when building |
+| Query builder | SQL in the shape of functions | parts can be put together, types |
+| ORM | objects | little code, migrations, connections between tables |
 
-Neither is "the ORM". They map different databases, so the comparison is
-mostly about what each database lets you enforce.
+There's no "right" one. Many teams take an ORM for the everyday things, and SQL by hand for the difficult 10%.
 
-## When to skip the ORM
+## 3. The most frequent mistake: N+1
 
-Use the driver (or raw SQL) when:
+You want to show 200 orders with the name of the customer:
 
-- the query is analytical (aggregations, window functions, `GROUPING SETS`)
-- you are moving bulk data (`COPY`, `INSERT … SELECT`)
-- the ORM's generated SQL is measurably wrong for the job (check `EXPLAIN`)
-- you need database-specific features the mapper does not model
-
-Keep the ORM for the 90% of CRUD where it is genuinely faster to write and
-safer to run.
-
-## Where ORMs fit in an Express app
-
-```
-route → controller → service → model (ORM) → database
+```js
+const orders = await db.query('SELECT * FROM orders LIMIT 200');            // 1 query
+for (const order of orders) {
+  order.customer = await db.query('SELECT * FROM customers WHERE id = $1', [order.customer_id]);
+}                                                                           // + 200 queries
 ```
 
-The ORM lives at the **model** layer, not in routes or controllers (topic
-[16](../../Express/16-database-to-express/)). If `prisma` or `Task.find()` appears
-inside a controller, the abstraction boundary has already failed — swapping the
-database would mean editing every handler.
+It looks harmless. I measured it with PostgreSQL. A question and its answer took 5 to 10 ms here:
 
-## Pitfalls
+| | Queries | Time |
+|---|---|---|
+| in a loop | 201 | **1,516 ms** |
+| all at once with `Promise.all` | 201 | 392 ms |
+| fetch all the customers with a second query | 2 | 36 ms |
+| `JOIN` | 1 | **18 ms** |
 
-- **Leaking ORM types upward** — `res.json(doc)` on a Mongoose document exposes
-  `__v`, internal fields, and sometimes passwords. Use `.select()`/`toJSON`
-  transforms (topic 15/06).
-- **Trusting `unique: true` in Mongoose** — it is an index, not a validator. It
-  surfaces as a duplicate-key error (code `11000`), not a `ValidationError`.
-- **N+1 by accident** — any `for` loop containing an `await` on the model is a
-  red flag.
-- **Running migrations from application startup** — two instances start, both
-  migrate, one crashes. Migrations belong in the deploy pipeline.
-- **Assuming transactions wrap ORM calls automatically** — they do not;
-  Prisma needs `$transaction`, `pg` needs an explicit client.
+It's like shopping: 201 times to the supermarket for one thing each, or once with a list. `Promise.all` just sends ten people off at the same time.
+
+**Why does it happen with ORMs so often?** Because you don't see it. With some (Hibernate, Django, Rails), a harmless `order.customer.name` is enough to send a query. No `await`, no SQL, nothing. And with 5 rows in your test database, you won't notice.
+
+What you do about it:
+
+| Tool | Fetch together |
+|---|---|
+| Prisma | `include: { customer: true }` |
+| Mongoose | `.populate('customer')` |
+| Django | `select_related('customer')`, `prefetch_related('items')` |
+| SQLAlchemy | `selectinload(Order.customer)` |
+| Hibernate | `JOIN FETCH` |
+| Entity Framework | `.Include(o => o.Customer)` |
+| Rails | `includes(:customer)` |
+
+And how do you **find** it? Switch on the log of queries and load a page. If the same line rushes past 200 times, you've got it.
+
+## 4. What an ORM doesn't do for you
+
+**It doesn't make you safe by itself.** What protects against [SQL injection](../../Security/20-api-security/01-injection.md) is that text and command are sent **separately** (`$1`). A driver does that too. And every ORM has a way around it that's dangerous. I tried it with Prisma:
+
+```js
+const email = "x' OR '1'='1";
+await prisma.$queryRawUnsafe(`SELECT name FROM customers WHERE email = '${email}'`);  // all customers!
+await prisma.$queryRaw`SELECT name FROM customers WHERE email = ${email}`;            // nobody. Right
+```
+
+They look nearly the same. In a review, look for `Unsafe`, `raw` and `literal`.
+
+**It doesn't solve the problem with "at the same time".** Read an object, change it, save it: that's the [gap](../../Express/16-database-to-express/03-service-layer.md) from the library. With an ORM, this is even the most convenient way to write it.
+
+**It doesn't replace indexes.** You have to know which ones you need.
+
+**It fetches too much.** `findMany()` gets all the columns, including the password and the 2 MB description. Choose with `select`.
+
+## 5. What it's really good for
+
+- **Migrations**: changes to the tables as files, in Git, in order, the same everywhere
+- **Types**: a typing mistake in a column's name is noticed while you're writing
+- **Less routine**: adding, changing and reading one row, a hundred times
+- **Nested things**: customer with orders with items as one object, instead of putting it together yourself
+
+## 6. And should I learn SQL?
+
+Yes. First SQL, then the ORM.
+
+- The error messages come from the database.
+- For slow pages, you have to be able to read what it does.
+- Evaluations ("sales per city and month") are easier in SQL than in any ORM.
+- The ORM changes with every job. SQL has been the same for 40 years.
+
+That's why the [next topic](../15b-postgresql-prisma/) starts with SQL and only then gets to Prisma.
+
+## Practice
+
+A page shows 50 articles. For each one: the author, the number of comments, and "have I liked it?". Written naively, how many queries are that? And how many do you really need?
+
+<details>
+<summary>Answer</summary>
+
+Naively: 1 + 50 + 50 + 50 = **151**. At 5 ms each, that's three quarters of a second, just for waiting.
+
+Three or four are enough: the articles with their authors (`JOIN`), the number of comments with `WHERE article_id IN (…) GROUP BY article_id`, and my likes with `WHERE user_id = $1 AND article_id IN (…)`. Whether 50 articles or 100, the number of queries stays the same. That's the actual goal.
+
+</details>
 
 ## Cheat sheet
 
 ```
-ORM  = objects ↔ tables     (Prisma, TypeORM, Sequelize)
-ODM  = objects ↔ documents  (Mongoose)
-Both = mapping + query API + relations + (some) validation
-
-Safety comes from parameter binding, not from the ORM.
-
-Watch for:
-  N+1        → loop + await on a relation
-  leaks      → ORM objects returned straight to res.json
-  drift      → schema changed without a migration
-  hidden SQL → check DEBUG=prisma:query or mongoose debug:true
-
-Escape hatch is fine: $queryRaw / pool.query / Model.collection
+driver → SQL with types → query builder → ORM      from close to far
+N+1               a query in a loop. Fetch together: include, populate, JOIN
+find it           switch on the query log, load one page
+injection         values separate from the command. Beware of "Unsafe" and "raw"
+select            only the columns you need
+first SQL, then the ORM
 ```
 
 ---
 
-[← 03. Choosing a Database](./03-choosing-a-database.md) · [14 index](./README.md) · **Next:** [15. MongoDB + Mongoose](../15-mongodb-mongoose/) →
+[← 03. Which one?](./03-choosing-a-database.md) · [14 index](./README.md) · **Next topic:** [15b. PostgreSQL and Prisma](../15b-postgresql-prisma/) →

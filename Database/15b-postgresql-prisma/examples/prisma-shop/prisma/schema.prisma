@@ -1,0 +1,52 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Customer {
+  id        Int      @id @default(autoincrement())
+  name      String
+  email     String   @unique
+  city      String?
+  orders    Order[] // no column: just the way back
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("customers")
+}
+
+model Product {
+  id    Int         @id @default(autoincrement())
+  name  String      @unique
+  cents Int
+  stock Int         @default(0)
+  items OrderItem[]
+
+  @@map("products")
+}
+
+model Order {
+  id         Int         @id @default(autoincrement())
+  customer   Customer    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customerId Int         @map("customer_id")
+  items      OrderItem[]
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([customerId]) // Prisma doesn't do this by itself either
+  @@map("orders")
+}
+
+model OrderItem {
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId   Int     @map("order_id")
+  product   Product @relation(fields: [productId], references: [id])
+  productId Int     @map("product_id")
+  pieces    Int
+  cents     Int // the price on that day
+
+  @@id([orderId, productId])
+  @@map("order_items")
+}

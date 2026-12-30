@@ -1,313 +1,250 @@
 # 04. Prisma Schema & Migrations
 
-> One file describes your database; a CLI turns it into SQL migrations and a
-> typed client.
+> You rename a field from `name` to `fullName`. It's one word in one file. Prisma turns it into: delete the column with all the names, and create an empty one.
 
-> ## ⚠️ Not executed here
-> Prisma's CLI could not run in the build sandbox: it downloads query and schema
-> engines from `binaries.prisma.sh`, which was blocked, and even
-> `engineType = "client"` needs the schema engine. Everything below is Prisma's
-> **documented** behaviour with current 6.x syntax — it is *not* captured
-> output. Run it yourself before relying on the exact flags.
->
-> **Pin the version:** npm's `latest` is now `8.0.1`, whose setup and CLI are
-> different. Use `prisma@6` / `@prisma/client@6` — this note targets **6.19.3**.
+**New to this?** Sections 1 to 4. You should know [SQL](./01-sql-basics.md) already.
 
-## Install
+## 1. ⚠️ First: which version?
+
+Between 2025 and the end of 2026, Prisma changed a lot. Most articles and videos show version 5 or 6. If you copy from them, it doesn't work. And since December 22, 2026, a simple `npm install prisma @prisma/client` gives you **two versions that don't belong together**: `prisma` 8 and `@prisma/client` 7. There's no `@prisma/client` 8.
+
+So always write the number:
 
 ```bash
-npm install --save-dev prisma@6
-npm install @prisma/client@6
-npx prisma init --datasource-provider postgresql
+npm install @prisma/client@7 @prisma/adapter-pg@7
+npm install --save-dev prisma@7
 ```
 
-`prisma init` creates:
+| | 6 | **7 (here)** | 8 |
+|---|---|---|---|
+| Address of the database | in `schema.prisma` | in `prisma.config.ts` | in `prisma.config.ts` |
+| Generated code | in `node_modules` | in your project (`output`) | `contract.json` + types |
+| Needs a driver (`adapter`) | no | **yes** | `pg` is included |
+| `migrate dev` also generates the client | yes | **no**, `prisma generate` yourself | |
+| Create a migration | `migrate dev` | `migrate dev` | `migration plan`, then `db migrate` |
+| Online | `migrate deploy` | `migrate deploy` | `db migrate` |
+| File with the tables | `schema.prisma` | `schema.prisma` | `contract.prisma` |
 
+Why is this note about 7? Because version 8 was a week old when I wrote it, and because Prisma says it'll look after 7 for another 18 months. In a job, you'll meet 5, 6 and 7. The ideas are the same everywhere: a file describes the tables, and migrations change them step by step.
+
+(I ran everything here for 7 myself. The column for 8 comes from Prisma's [announcement](https://www.prisma.io/blog/prisma-orm-8) and [comparison](https://www.prisma.io/docs/orm/coming-from-prisma-orm-7).)
+
+## 2. Three files
+
+The complete example is in [`prisma-shop`](./examples/prisma-shop/).
+
+**`prisma.config.ts`: where's what?**
+
+```ts
+import { defineConfig } from 'prisma/config';
+
+export default defineConfig({
+  schema: 'prisma/schema.prisma',
+  migrations: { path: 'prisma/migrations' },
+  datasource: { url: process.env.DATABASE_URL },
+});
 ```
-prisma/schema.prisma     ← the source of truth
-.env                     ← DATABASE_URL (git-ignored)
-```
 
-Add `@prisma/client` as a **runtime** dependency — your app imports it.
-
-## The schema file
+**`prisma/schema.prisma`: what do the tables look like?**
 
 ```prisma
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client"
+  output   = "../generated/prisma"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
-model User {
+model Customer {
   id        Int      @id @default(autoincrement())
+  name      String
   email     String   @unique
-  name      String?
-  posts     Post[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  city      String?                                    // ? = may be missing
+  orders    Order[]                                    // no column: just the way back
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  @@map("users")
+  @@map("customers")
 }
 
-model Post {
-  id       Int    @id @default(autoincrement())
-  title    String
-  views    Int    @default(0)
-  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  authorId Int
+model Order {
+  id         Int      @id @default(autoincrement())
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customerId Int      @map("customer_id")              // this is the column
 
-  @@index([authorId])
-  @@map("posts")
+  @@index([customerId])
+  @@map("orders")
 }
 ```
 
-Read it as a description of tables, not objects:
+**`db.mjs`: the connection, once for the whole program**
 
-| Prisma | SQL |
+```js
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from './generated/prisma/client.ts';
+
+export const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL, max: 10 }),
+});
+```
+
+(The client is TypeScript now. Node 24 and newer can read it directly, even from a `.mjs` file.)
+
+What you easily overlook in the schema:
+
+| | |
 |---|---|
-| `model User` | `CREATE TABLE "User"` (or `users` with `@@map`) |
-| `String` | `TEXT` |
-| `Int` | `INTEGER` |
-| `String?` | nullable (`name TEXT`) |
-| `@id @default(autoincrement())` | `SERIAL PRIMARY KEY` |
-| `@unique` | `UNIQUE` |
-| `@default(now())` | `DEFAULT now()` |
-| `@updatedAt` | maintained by Prisma Client, not by the DB |
-| `@relation(...)` | `REFERENCES` + the scalar FK column |
-| `Post[]` | virtual — no column; the back-relation |
+| `@map`, `@@map` | in the code `createdAt`, in the database `created_at`. Without it, you get tables called `"Customer"`, and have to write the quotes in SQL forever |
+| `@db.Timestamptz` | without it, Prisma takes `timestamp(3)`, **without a time zone** |
+| `@@index([customerId])` | neither PostgreSQL nor Prisma does this by itself |
+| `onDelete` | decide on it, instead of taking the default |
+| a `CHECK` such as `cents > 0` | can't be written in the schema. Add it by hand to the migration (section 5) |
 
-### Types worth knowing
+## 3. Migrations: the diary of your tables
 
-| Prisma | Postgres | Note |
+A **migration** is a file with SQL that takes the tables from one state to the next. They're in Git, and are run in the same order everywhere: at your colleague's, in the test, online.
+
+```mermaid
+flowchart LR
+  a["change<br/>schema.prisma"] --> b["<b>migrate dev</b><br/>writes SQL and<br/>runs it at home"] --> c["<b>read</b><br/>the SQL!"] --> d["git<br/>commit"] --> e["<b>migrate deploy</b><br/>online: only<br/>what's missing"]
+  class c good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+```
+
+```console
+$ npx prisma migrate dev --name start
+prisma/migrations/
+  └─ 20261230175444_start/
+    └─ migration.sql
+Your database is now in sync with your schema.
+$ npx prisma generate          # in version 7, an extra step!
+✔ Generated Prisma Client (7.10.1) to ./generated/prisma
+```
+
+| Command | Where | What |
 |---|---|---|
-| `String` | `TEXT` | `@db.VarChar(120)` to constrain |
-| `Int` | `INTEGER` | `BigInt` for > 2^31 |
-| `Float` | `DOUBLE PRECISION` | not for money |
-| `Decimal` | `NUMERIC` | `@db.Decimal(10, 2)` for money |
-| `Boolean` | `BOOLEAN` | |
-| `DateTime` | `TIMESTAMPTZ` | always UTC in JS |
-| `Json` | `JSONB` | |
-| `Bytes` | `BYTEA` | |
-| `Enum` | a real Postgres enum type | |
+| `migrate dev` | **only at home** | writes a new migration and runs it. If in doubt, offers to delete everything |
+| `migrate deploy` | tests, online | runs what's still missing. Asks nothing, deletes nothing |
+| `generate` | everywhere | writes the code for the client. Also in the build! |
+| `db push` | throwaway experiments | changes the tables without a migration |
+| `migrate reset` | only at home | **deletes everything**, and starts from the beginning |
 
-### Relations
+⚠️ Before `migrate dev` or `reset`, look at which database `DATABASE_URL` points to. More than one person has emptied the real one because it was still set in this window.
 
-```prisma
-model Post {
-  author   User @relation(fields: [authorId], references: [id])
-  authorId Int
-}
-```
+## 4. ⚠️ Renaming deletes
 
-The rule that trips people up: **the foreign key must be a scalar field you
-declare**. `fields: [authorId]` names the column; `references: [id]` names the
-target. The other side gets `posts Post[]` with no annotation.
-
-Many-to-many is implicit — Prisma creates the join table:
-
-```prisma
-model Post { tags Tag[] }
-model Tag  { posts Post[] }
-```
-
-Use an explicit join model when the relationship carries data (`role` on a
-membership):
-
-```prisma
-model PostTag {
-  postId Int
-  tagId  Int
-  addedAt DateTime @default(now())
-  post Post @relation(fields: [postId], references: [id])
-  tag  Tag  @relation(fields: [tagId],  references: [id])
-  @@id([postId, tagId])
-}
-```
-
-## Migrations — the core workflow
-
-```bash
-npx prisma migrate dev --name add_priority
-```
-
-What it does, in order:
-
-1. compares `schema.prisma` to the migration history
-2. generates a new SQL file in `prisma/migrations/<timestamp>_add_priority/`
-3. applies it to your **shadow database** first to check it
-4. applies it to your dev database
-5. regenerates the client
-
-The generated SQL is plain, readable Postgres — commit it and review it:
+In the schema, I turned `name` into `fullName`. That's the SQL Prisma makes of it:
 
 ```sql
--- prisma/migrations/20261101120000_add_priority/migration.sql
-ALTER TABLE "posts" ADD COLUMN "priority" TEXT NOT NULL DEFAULT 'normal';
+ALTER TABLE "customers" DROP COLUMN "name",
+ADD COLUMN     "fullName" TEXT NOT NULL;
 ```
 
-| Command | Use it for | Touches data? |
-|---|---|---|
-| `migrate dev --name x` | development: create + apply | may reset if drift detected |
-| `migrate deploy` | production/CI: apply pending migrations only | no resets, no prompts |
-| `migrate status` | what is pending | no |
-| `migrate reset` | drop everything, replay all migrations | **destroys data** |
-| `db push` | prototype: sync schema without migration files | no history |
-| `db pull` | introspect an existing database into a schema | no |
+Prisma sees: a field is gone, and another one is there. It can't know that you mean the same one. If there are rows already, `migrate dev` stops here, because the new column must not be empty. But if the new field has a `?` or a default, Prisma only asks once whether you're sure. One `y` too fast, and the names are gone.
 
-**`migrate deploy` never resets and never generates.** That is why production
-pipelines use it, and why `migrate dev` must never run there.
+Two right ways:
 
-### The shadow database
-
-`migrate dev` needs a second, empty database to replay migrations against. It
-creates and drops one automatically **if your user has `CREATEDB`**. On hosted
-providers this is the #1 migration error:
-
-```
-Error: P3014 Prisma Migrate could not create the shadow database.
-```
-
-Fixes, in order of preference: use a provider that allows it (Neon and Supabase
-do), grant `CREATEDB`, or set `shadowDatabaseUrl` to a second database you
-control.
-
-### Drift
-
-Drift = the real database does not match the migration history (someone ran
-manual SQL, or used `db push`). Prisma warns and, in dev, offers to reset.
-Production answer: never edit a database by hand; if you must, write the change
-as a migration.
-
-## `generate`
-
-```bash
-npx prisma generate
-```
-
-Regenerates `@prisma/client` from the schema: types, query methods, relation
-names. It runs automatically after `migrate dev`, and belongs in `postinstall`
-so deploys do not ship a stale client:
-
-```json
-{ "scripts": { "postinstall": "prisma generate" } }
-```
-
-A stale client produces the confusing error where a column exists in the
-database but `prisma.user.create({ data: { newField } })` says the field does
-not exist.
-
-## Seeding
+**Only change the name in the code.** Nothing happens in the database, there isn't even a migration:
 
 ```prisma
-// prisma/schema.prisma
-generator client {
-  provider = "prisma-client-js"
-}
+fullName String @map("name")
 ```
 
-```json
-// package.json
-{ "prisma": { "seed": "node prisma/seed.mjs" } }
+**Really rename it.** Create the file without running it, and write the SQL yourself:
+
+```bash
+npx prisma migrate dev --create-only --name rename_name
+```
+```sql
+-- replace the generated content with this
+ALTER TABLE "customers" RENAME COLUMN "name" TO "full_name";
 ```
 
-```js
-// prisma/seed.mjs
-import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
+I tried the second as well: the names were still there afterwards. Online, however, that's only half the solution, because for a moment the old program is still running and looks for `name`. [Topic 22](../22-databases-in-depth/05-changing-tables-safely.md) shows how to do it in steps.
 
-await prisma.post.deleteMany();
-await prisma.user.deleteMany();
-await prisma.user.create({
-  data: {
-    email: 'ada@x.io',
-    name: 'Ada',
-    posts: { create: [{ title: 'hello', views: 100 }, { title: 'world', views: 65 }] },
-  },
-});
-await prisma.$disconnect();
-```
+## 5. A new required field
 
-Run with `npx prisma db seed`. Nested `create` inside `create` is how you insert
-a parent and its children in one call — and it is transactional.
-
-## Editing the schema safely
-
-| Change | Migration risk |
-|---|---|
-| add a nullable column | safe |
-| add a `NOT NULL` column **with a default** | safe (Postgres 11+) |
-| add a `NOT NULL` column without a default on a populated table | fails |
-| rename a column | Prisma sees drop + add → **data loss**; rename in SQL by hand |
-| change a type (`TEXT` → `INT`) | needs `USING`, edit the generated SQL |
-| add a `UNIQUE` index | fails if duplicates exist — clean data first |
-
-Always read the generated `migration.sql` before committing. Prisma will happily
-generate `DROP COLUMN` for something you thought was a rename.
-
-## Where Prisma lives in the app
+Two customers are in the table already, and you add `phone String`:
 
 ```
-src/
-├── db/prisma.mjs          ← one PrismaClient instance
-├── models/                ← (or use Prisma directly)
-├── services/              ← business logic, transactions
-├── controllers/
-└── routes/
+Added the required column `phone` to the `customers` table without a default value.
+There are 2 rows in this table, it is not possible to execute this step.
 ```
 
-```js
-// src/db/prisma.mjs
-import { PrismaClient } from '@prisma/client';
-const globalForPrisma = globalThis;
-export const prisma = globalForPrisma.__prisma ?? new PrismaClient();
-if (process.env.NODE_ENV !== 'production') globalForPrisma.__prisma = prisma;
+What should it say for these two? Prisma can't know that. Three steps:
+
+1. `phone String?`, so it may be empty for now
+2. fill in the old ones (with an `UPDATE` in the migration, or a script)
+3. `phone String`, required
+
+⚠️ With an **empty** database at home, the first attempt works. Online, it fails. So have some data in your development database.
+
+The same trick with `--create-only` gives you everything that Prisma can't express: `CHECK (cents > 0)`, a partial index, `CREATE INDEX CONCURRENTLY`.
+
+## 6. If the database differs from the diary (For later)
+
+Somebody has added a column by hand. This is called **drift**.
+
+```console
+$ npx prisma migrate status
+Database schema is up to date!                    ← not true!
+
+$ npx prisma migrate dev
+Drift detected: Your database schema is not in sync with your migration history.
+  [+] Added column `by_hand`
+We need to reset the "public" schema … All data will be lost.
 ```
 
-Same singleton reasoning as the Mongoose connection
-([15/02](../15-mongodb-mongoose/02-connecting-with-mongoose.md)): one client per
-process, reused across hot reloads and serverless invocations.
+`migrate status` only looks at whether all the files have been run. Whether the tables really look like that, this command tells you:
 
-## Pitfalls
+```bash
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+```
 
-- **Running `migrate dev` in production** — it may reset the database.
-- **Committing without the `migrations/` folder** — `migrate deploy` then has
-  nothing to apply.
-- **Fixing drift with `db push`** — leaves no history; the next `migrate dev`
-  wants a reset.
-- **Renaming fields** — Prisma generates drop+add. Rename in SQL.
-- **Forgetting `prisma generate` in CI** — runtime errors about missing fields.
-- **`@updatedAt` is client-side** — a raw SQL update will not touch it.
-- **One `PrismaClient` per request** — exhausts the connection pool.
-- **Version mismatch** — `prisma` and `@prisma/client` must be the same version;
-  `npm ls prisma @prisma/client` should show identical numbers.
+It answers with 0 (the same) or 2 (different). That's good for a nightly check.
+
+The same message about deleting everything appears if you change a migration that **has already been run**. Prisma remembers a checksum for each one. So never change old migrations. If something's wrong, write a new one.
+
+## 7. Online
+
+```bash
+npx prisma generate          # when building
+npx prisma migrate deploy    # once, before the new version starts
+```
+
+- **Before** starting, and only **once**, not in each of your five containers.
+- With a role that may change tables. The app itself [doesn't need that](./03-setting-up-postgresql.md).
+- First run it on a copy with real amounts of data. What takes 5 ms at home can lock a table with 20 million rows for minutes.
+
+## In your language
+
+The idea is the same everywhere: numbered steps, in Git, each one exactly once.
+
+| | Tool | Makes the SQL by itself? |
+|---|---|---|
+| Node | Prisma, Drizzle Kit | yes |
+| Python | Alembic (`--autogenerate`), Django | yes. Django asks: "Did you rename …?" |
+| Go | goose, golang-migrate | no, you write it |
+| Java | Flyway, Liquibase | no |
+| C# | Entity Framework | yes |
+| Ruby | Rails | you describe the step in Ruby |
+
+⚠️ Whatever makes the SQL by itself can only guess when renaming. **Read each migration before you commit it.** Look for `DROP`.
 
 ## Cheat sheet
 
 ```
-init      npx prisma init --datasource-provider postgresql
-schema    generator client { provider = "prisma-client-js" }
-          datasource db { provider = "postgresql"  url = env("DATABASE_URL") }
-
-dev       npx prisma migrate dev --name <change>    (creates + applies + generates)
-ci/prod   npx prisma migrate deploy                 (applies pending only)
-status    npx prisma migrate status
-proto     npx prisma db push                        (no history — dev only)
-inspect   npx prisma studio                         (GUI)
-types     npx prisma generate                       (+ postinstall)
-
-model     id Int @id @default(autoincrement())
-          email String @unique · name String?
-          createdAt DateTime @default(now()) · updatedAt DateTime @updatedAt
-          author User @relation(fields: [authorId], references: [id])
-          @@index([authorId])  @@map("posts")
-
-shadow db P3014 → needs CREATEDB or shadowDatabaseUrl
+prisma@7 @prisma/client@7 @prisma/adapter-pg@7    always the same number
+migrate dev → read the SQL → generate → commit
+online: migrate deploy. Never migrate dev, never db push
+renaming       @map("old"), or --create-only and RENAME COLUMN
+required field first optional, fill in, then required
+status doesn't notice drift → migrate diff --exit-code
+never change an old migration
+@db.Timestamptz, @@map, @@index: think of them yourself
 ```
 
 ---
 
-[← 03. Setting Up PostgreSQL](./03-setting-up-postgresql.md) · [15b index](./README.md) · **Next:** [05. CRUD with Prisma Client](./05-crud-with-prisma-client.md) →
+[← 03. Setting up PostgreSQL](./03-setting-up-postgresql.md) · [15b index](./README.md) · **Next:** [05. Prisma: reading and writing](./05-crud-with-prisma-client.md) →

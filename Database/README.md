@@ -1,106 +1,49 @@
 # Database
 
-> Everything from "why does my data disappear when the process restarts" to
-> "how does an Express handler talk to Postgres through a service layer".
+> You restart your server, and all the data is gone. That's how it starts for everybody. This part ends with you knowing why two customers got the last pot, and how to prevent it.
 
-This section covers the persistence layer. It sits between the Express notes
-(routing, middleware, REST) and the parts of the curriculum that assume you can
-store something and get it back later.
+## The topics
 
-## What is in here
-
-| # | Topic | Folder | Status |
-|---|-------|--------|--------|
-| 14 | Data Persistence Concepts | [`14-data-persistence-concepts/`](./14-data-persistence-concepts/) | Complete |
-| 15 | MongoDB + Mongoose (NoSQL path) | [`15-mongodb-mongoose/`](./15-mongodb-mongoose/) | Complete |
-| 15b | PostgreSQL + Prisma (SQL path) | [`15b-postgresql-prisma/`](./15b-postgresql-prisma/) | Complete |
-| 22 | Databases in Depth (after either path) | [`22-databases-in-depth/`](./22-databases-in-depth/) | Complete |
-
-The final piece — wiring a database into an Express app (MVC, controllers,
-services, validation) — lives in the Express section because it is a web-layer
-concern:
-
-- [Express → 16. Connecting Database to Express](../Express/16-database-to-express/)
-
-## Why two database paths?
-
-The curriculum outline lists 15 and 15b joined by "--- OR ---", i.e. pick one.
-This repo documents **both**, because they teach different things and the pair
-is more useful than either alone:
-
-- The **SQL path (15b)** teaches the relational model: tables, foreign keys,
-  joins, transactions, and the fact that the database enforces integrity.
-- The **document path (15)** teaches aggregation and the object-document
-  mapper: documents, embedding vs referencing, schema-level validation, and
-  the populate problem.
-
-Topic [14](./14-data-persistence-concepts/) is the shared on-ramp: what a
-database buys you, SQL vs NoSQL, how to choose, and what an ORM/ODM actually
-does. Read it before either branch.
-
-## Suggested orders
-
-Straight through the SQL path (most common for Node jobs):
-
-```
-14 → 15b (01 SQL basics → 02 joins → 03 setup → 04 Prisma schema → 05 Prisma CRUD) → Express 16
-```
-
-Straight through the document path:
-
-```
-14 → 15 (01 basics → 02 connect → 03 schemas → 04 CRUD → 05 validation → 06 methods → 07 populate) → Express 16
-```
-
-Both, in parallel, comparing as you go:
-
-```
-14 → 15b/01 + 15/01 → 15b/02 + 15/03 → 15b/05 + 15/04 → Express 16
-```
-
-## Verification status (read this before copying code)
-
-Every note states what was executed and what was not. The short version:
-
-| Claim type | Verified here? | How |
+| # | Topic | What you can do afterwards |
 |---|---|---|
-| SQL syntax, constraints, joins, transactions | **Yes** | Real PostgreSQL 18.6 (PGlite, wasm) |
-| SQL from Node via `pg` | **Yes** | Real Postgres wire protocol |
-| Mongoose schemas, casting, validation, virtuals, statics, `toJSON` | **Yes** | Real `mongoose@9.11.4`, no server needed |
-| Mongoose driver ops (`save`, `find`, `populate`) | **No** | No MongoDB server available in the build sandbox |
-| Prisma schema, migrations, Prisma Client calls | **No** | Prisma's engine download is blocked in the sandbox |
+| 14 | [Why databases?](./14-data-persistence-concepts/) | say what a database can do that a file can't, and choose one |
+| 15b | [PostgreSQL and Prisma](./15b-postgresql-prisma/) | write SQL, build tables, change them without losing data |
+| 15 | [MongoDB and Mongoose](./15-mongodb-mongoose/) | store documents, and know when that's better |
+| 22 | [Databases in depth](./22-databases-in-depth/) | find out why something is slow, or wrong when many come at once |
 
-Where something could not be executed, the note says so inline. Do not read a
-Prisma transcript in this section as "ran on my machine" — it is documented
-defined behaviour, clearly labelled.
+In between comes [16. Connecting the database to Express](../Express/16-database-to-express/): how the parts of an app fit together.
 
-## Prerequisites
+## In which order?
 
-- Node 18+ (the examples use ESM and top-level `await`)
-- For 15b: either Docker, or a local PostgreSQL install, or a hosted instance
-  (Neon / Supabase / Railway all have free tiers)
-- For 15: either a local `mongod`/Docker, or a MongoDB Atlas free cluster
+```mermaid
+flowchart LR
+  a["14<br/>Why?"] --> b["<b>15b</b><br/>PostgreSQL"] --> c["16<br/>with Express"] --> d["22<br/>in depth"]
+  a -.-> m["15<br/>MongoDB"] -.-> c
+  class b good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+```
 
-## Version notes
+**Do I need both?** No. Start with **PostgreSQL**. SQL is asked for in nearly every job advert and every interview, and it also helps you with MongoDB. The other way round, less so. Do MongoDB afterwards, if a project uses it, or if you're curious: seeing the same shop in a different shape makes you understand both better.
 
-| Tool | Version used | Note |
-|---|---|---|
-| PostgreSQL | 18.6 | PGlite 0.5.14 is PostgreSQL compiled to wasm |
-| `pg` | 8.x | The classic Node Postgres driver |
-| `mongoose` | 9.11.4 | v9 removed several v6/v7 aliases — see topic 15 |
-| `prisma` / `@prisma/client` | **6.19.3** | npm `latest` is now 8.0.1 and needs a different setup; pin 6.19.3 |
-| `zod` | 4.6.7 | Error objects are `issues[]`, not `errors[]` |
-| `joi` | 18.3.1 | Still the most common alternative in Express codebases |
+(Why "15b"? The numbers are labels that don't change any more. The order is in the [roadmap](../ROADMAP.md).)
 
-## Where this connects
+## What you need
 
-- [Express → 11. Middleware](../Express/11-middleware/) — the validation
-  middleware in topic 16 is an ordinary middleware
-- [Express → 12. RESTful API Design](../Express/12-restful-api-design/) — the
-  status codes the service layer maps database errors onto
-- [JavaScript → 06. Asynchronous JavaScript](../JavaScript/06-async-javascript/)
-  — every database call here is a promise
+[Docker](../Operations/28-docker-cicd-deployment/) and Node 24 or newer. Each topic has an `examples/` folder with everything else. You don't have to install a database, and `docker compose down -v` removes everything again.
+
+If Docker isn't possible: topic 14 works without anything (SQLite is built into Node and Python), and for the others, there are free databases online at Neon, Supabase and MongoDB Atlas.
+
+## Tested with
+
+| | Version |
+|---|---|
+| PostgreSQL | 17 (and 18 for the differences) |
+| `pg` | 8 |
+| Prisma | **7.10**. Version 8 is brand new and works differently: [what to look out for](./15b-postgresql-prisma/04-prisma-schema-and-migrations.md) |
+| zod, Joi | 4, 18 |
+
+The example programs also run on GitHub with every change, against a real PostgreSQL.
 
 ---
 
-**Next:** [14. Data Persistence Concepts](./14-data-persistence-concepts/) →
+**Next:** [14. Why databases?](./14-data-persistence-concepts/) →

@@ -1,51 +1,36 @@
 # 14. Data Persistence Concepts
 
-> Before you type `mongoose.connect` or `prisma migrate`, you should be able to
-> answer: *what is a database buying me that a JSON file is not?*
+> 50 orders arrive at the same moment. You save them in a JSON file. Afterwards there's one in it. And no error message.
+
+> **Verification:** the measurements were made with the files in [`examples/`](./examples/), on Node 26 and Python 3.14. You don't have to install anything for them.
 
 ## Notes
 
-| # | Note | What it answers |
-|---|------|-----------------|
-| 01 | [Why We Need Databases](./01-why-we-need-databases.md) | What a database gives you that `fs.writeFile` does not |
-| 02 | [SQL vs NoSQL](./02-sql-vs-nosql.md) | The two data models, honestly compared |
-| 03 | [Choosing a Database](./03-choosing-a-database.md) | A decision procedure that starts from your access patterns |
-| 04 | [ORM / ODM Concept](./04-orm-odm-concept.md) | What Prisma and Mongoose actually do, and what they cost |
+| # | Note | The question |
+|---|---|---|
+| 1 | [Why databases?](./01-why-we-need-databases.md) | what can it do that a file can't? |
+| 2 | [SQL and NoSQL](./02-sql-vs-nosql.md) | tables or documents? |
+| 3 | [Which one?](./03-choosing-a-database.md) | how do I choose without regretting it? |
+| 4 | [ORMs](./04-orm-odm-concept.md) | do I still need SQL? |
 
-## The four jobs of a persistence layer
+**New to this?** Read note 1, run the example, and then go on to [PostgreSQL](../15b-postgresql-prisma/). Notes 2 to 4 make more sense after your first own table.
 
-Every storage decision is a trade-off between these four jobs. A database is
-worth its operational cost when you need more than one of them.
+## The four jobs of a database
 
-```
-        ┌──────────────────────────────────────────────┐
-        │  1. STORE      bytes survive the process      │
-        │  2. STRUCTURE  relationships, schema, types   │
-        │  3. QUERY      find things without scanning   │
-        │  4. CONSTRAIN  refuse invalid states          │
-        └──────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+  a["<b>keep</b><br/>also after a<br/>power cut"] --> b["<b>coordinate</b><br/>many people<br/>at once"] --> c["<b>find</b><br/>one among<br/>millions"] --> d["<b>refuse</b><br/>what must<br/>not be"]
 ```
 
-A JSON file does job 1 only, and does it badly under concurrency. A relational
-database does all four and makes you pay in schema discipline and migrations.
-That sentence is the whole topic; the notes below are the evidence.
+A file can do the first job, more or less. The other three are the reason why nearly every website has a database.
 
-## Recommended order
-
-Read 01 → 02 → 03 → 04 in sequence. Then branch to
-[MongoDB](../15-mongodb-mongoose/) or [PostgreSQL](../15b-postgresql-prisma/).
-
-If you already know which database you are using, read 01 and 04 and skip to
-your branch. If you are unsure, 02 and 03 are the ones that matter.
-
-## Prerequisites
-
-- [Node.js Essentials](../../Foundations/05-nodejs-essentials/) — you need to know
-  what a process is before "the data disappears when the process exits" means
-  anything
-- [Asynchronous JavaScript](../../JavaScript/06-async-javascript/) — all database
-  drivers are async
+| Where you see it | What would happen without |
+|---|---|
+| two people book seat 14C | both of them sit on it |
+| the shop loses power while you pay | money gone, no order |
+| you search your mail from 2019 | read all the mails, one by one |
+| a bug sends "-3 pieces" | the shop pays you |
 
 ---
 
-[← Database index](../README.md) · **Next:** [01. Why We Need Databases](./01-why-we-need-databases.md) →
+[← Database](../README.md) · **Next:** [01. Why databases?](./01-why-we-need-databases.md) →

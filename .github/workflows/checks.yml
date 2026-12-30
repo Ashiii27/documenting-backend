@@ -63,6 +63,14 @@ jobs:
           node-version: 26
       - run: npm ci --no-audit --no-fund && npm test
         working-directory: Express/16-database-to-express/examples
+      - name: The SQL examples, and Prisma with its migrations
+        run: |
+          psql "$SQL_URL" -v ON_ERROR_STOP=1 -q -f shop.sql && psql "$SQL_URL" -v ON_ERROR_STOP=1 -q -f traps.sql
+          cd prisma-shop && npm ci --no-audit --no-fund && npm run setup && npm run demo && npm run traps
+        working-directory: Database/15b-postgresql-prisma/examples
+        env:
+          SQL_URL: postgresql://postgres:learn@127.0.0.1:5442/postgres
+          DATABASE_URL: postgresql://postgres:learn@127.0.0.1:5442/prisma_shop
 
   go:
     runs-on: ubuntu-latest
