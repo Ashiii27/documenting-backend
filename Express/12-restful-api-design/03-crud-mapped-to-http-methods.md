@@ -1,303 +1,137 @@
 # CRUD operations mapped to HTTP methods
 
-CRUD is four operations; HTTP has five methods that matter here. The mapping is the
-core of a REST API, and the details — what goes in the response, what repeats safely —
-are where designs diverge.
+> Ada and Bob open the same task. Ada corrects the title and saves. Bob sets the date and saves. Ada's title is gone. Nobody gets an error message.
 
-| CRUD | Method + path | Success | Body |
-|---|---|---|---|
-| **C**reate | `POST /tasks` | `201 Created` | the created resource |
-| **R**ead (all) | `GET /tasks` | `200 OK` | `{ data, meta }` |
-| **R**ead (one) | `GET /tasks/:id` | `200 OK` | the resource |
-| **U**pdate (full) | `PUT /tasks/:id` | `200 OK` | the replaced resource |
-| **U**pdate (partial) | `PATCH /tasks/:id` | `200 OK` | the updated resource |
-| **D**elete | `DELETE /tasks/:id` | `204 No Content` | *(none)* |
+**New to this?** Read sections 1 to 3.
 
-Every response below is from the running API in
-[note 06](./06-building-a-complete-crud-api.md).
+## 1. Four letters
 
-## 1. Create — `POST`
+**C**reate, **R**ead, **U**pdate, **D**elete. Most of what a backend does is one of these four.
 
-```js
-router.post('/tasks', requireJson, (req, res) => {
-  const { value, errors } = validateTask(req.body);
-  if (errors) throw unprocessable(errors);
+| | Request | Answer |
+|---|---|---|
+| Create | `POST /tasks` | `201`, the thing, `Location: /tasks/7` |
+| Read | `GET /tasks`, `GET /tasks/7` | `200` |
+| Update | `PATCH /tasks/7`, `PUT /tasks/7` | `200`, the thing |
+| Delete | `DELETE /tasks/7` | `204`, empty |
 
-  const task = store.create({ title: value.title, done: value.done ?? false });
-  res.status(201).location(`/api/v1/tasks/${task.id}`).json(task);
-});
-```
+Always send back the **finished thing** after creating and changing. The client doesn't know the id yet, nor the date, nor that you've cut off the spaces around the title.
 
 ```console
-$ curl -i -X POST -H 'content-type: application/json' -d '{"title":"write docs"}' \
-       http://localhost:3498/api/v1/tasks
+$ curl -i -X POST -H 'content-type: application/json' -d '{"title":"buy tea"}' http://localhost:3000/v1/tasks
 HTTP/1.1 201 Created
-Location: /api/v1/tasks/1
-ETag: W/"78-kqTllAGL2zPXQz6NGgfws+itTVM"
-{"id":1,"title":"write docs","done":false,"createdAt":"…","updatedAt":"…"}
+Location: /v1/tasks/1
+ETag: "1"
+
+{"id":1,"title":"buy tea","done":false,"createdAt":"2026-12-30T17:21:35.329Z"}
 ```
 
-Three things make this a good `POST`:
+## 2. Changing
 
-- **`201`, not `200`** — the status is the machine-readable half of "created".
-- **`Location`** points at the new resource, so the client doesn't have to parse the
-  body or guess the id.
-- **The body is the created resource**, including server-assigned fields (`id`,
-  timestamps) the client couldn't know.
+| Before: `{"title": "buy tea", "done": true}` | After |
+|---|---|
+| `PATCH` `{"title": "buy milk"}` | `{"title": "buy milk", "done": true}` |
+| `PUT` `{"title": "buy milk"}` | `{"title": "buy milk", "done": false}`: what's missing goes back to the beginning |
 
-The id is assigned on the server. Do not accept a client-supplied id on `POST`; if you
-do want client-chosen ids (idempotent upserts), that's `PUT`.
+With `PATCH`, there's a question that you have to decide: what does `null` mean?
 
-**Not idempotent:** two identical `POST`s create two resources. Verified by seeding
-three tasks with three identical-shaped requests → ids `1, 2, 3`. Clients must not
-blindly retry a `POST` without an idempotency key.
+| Sent | Meaning |
+|---|---|
+| `{}` | don't touch the date |
+| `{"dueOn": null}` | delete the date |
+| `{"dueOn": "2027-01-05"}` | set the date |
 
-## 2. Read a collection — `GET`
+"Not there" and "`null`" are two different things. (There's a standard for it: JSON Merge Patch, RFC 7396.) In JavaScript, that's easy to tell apart. In Go, Java and C#, both easily become the same, and then a `PATCH` with only a title deletes the date. In these languages, look for "optional" or "pointer" together with "PATCH".
+
+## 3. Deleting
+
+- **Twice?** The first time `204`, the second time `404`. Both are fine: it's gone.
+- **Really delete?** Often you only mark it: `deletedAt`. Then you can get it back. The price: every query has to think of `WHERE deleted_at IS NULL`. One day, one forgets it. And if a person demands the deletion of their data, a mark isn't enough.
+- **What hangs on it?** What happens to the comments of a deleted task? Decide that on purpose. [The database can help](../../Database/15b-postgresql-prisma/02-tables-relationships-joins.md).
+
+## 4. Two people, one task
+
+Back to Ada and Bob. It's called a **lost update**, and it happens in nearly every app. The solution: whoever changes something says which version they've seen.
+
+```mermaid
+sequenceDiagram
+  participant A as Ada
+  participant S as API
+  participant B as Bob
+  A->>S: GET /tasks/1
+  S-->>A: ETag: "1"
+  B->>S: GET /tasks/1
+  S-->>B: ETag: "1"
+  A->>S: PATCH, If-Match: "1"
+  S-->>A: 200, ETag: "2"
+  B->>S: PATCH, If-Match: "1"
+  S-->>B: 412, it's "2" by now
+  Note over B: loads it again,<br/>sees Ada's title
+```
+
+The task has a number that grows with each change. It goes out as `ETag` and comes back as `If-Match`:
 
 ```js
-router.get('/tasks', (req, res) => {
-  const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
-  const offset = Math.max(Number(req.query.offset) || 0, 0);
-  const done = req.query.done === undefined ? undefined : req.query.done === 'true';
-
-  const { total, items } = store.list({ done, limit, offset });
-  res.json({ data: items, meta: { total, limit, offset, hasMore: offset + items.length < total } });
-});
+const seen = req.get('if-match');
+if (seen && seen !== `"${task.version}"`) throw new ApiError(412, 'changed_meanwhile', '…');
 ```
 
-```console
-$ curl 'http://localhost:3498/api/v1/tasks?limit=2&offset=0'
-ids: [1, 2]  meta: {'total': 3, 'limit': 2, 'offset': 0, 'hasMore': True}
+```
+412 {"status":412,"code":"changed_meanwhile","detail":"somebody else has changed this task. Load it again"}
 ```
 
-Rules:
+⚠️ With a real database, checking first and then saving isn't enough: between the two, somebody else may come. Both belong into **one** command:
 
-- **Never paginate implicitly without telling the client.** Return `total`/`hasMore`.
-- **Cap `limit`.** Verified: `min(max(limit, 1), 100)`.
-- **`GET` has no side effects.** No counters, no "mark as read", no cleanup. Caches,
-  crawlers, link previewers, and browsers' prefetch all send `GET`.
-
-## 3. Read one — `GET /tasks/:id`
-
-```console
-$ curl -i http://localhost:3498/api/v1/tasks/1
-HTTP/1.1 200 OK
-ETag: W/"78-5LHK7vMnh8FoHHZk7JGSdXKG18o"
-{ "id": 1, "title": "write docs", ... }
-
-$ curl -o /dev/null -w '%{http_code}' -H 'If-None-Match: W/"78-5LHK7vMnh8FoHHZk7JGSdXKG18o"' \
-       http://localhost:3498/api/v1/tasks/1
-304
+```sql
+UPDATE tasks SET title = $1, version = version + 1
+WHERE id = $2 AND version = $3;      -- 0 rows changed? Then → 412
 ```
 
-Express adds the `ETag` automatically for `res.json`, and honours `If-None-Match` —
-verified `304 Not Modified`. That's conditional GET for free: clients revalidate cheaply,
-and a `304` carries no body.
+[More about this](../../Database/22-databases-in-depth/02-transactions-and-isolation.md).
 
-Missing resource → `404`, never an empty `200`:
+(Express also sends an `ETag` by itself, `W/"4e-…"`. It's for saving data: with `If-None-Match`, you get a `304` without content if nothing has changed. The `W/` means "weak": it isn't meant for `If-Match`.)
 
-```console
-$ curl -o /dev/null -w '%{http_code}\n' http://localhost:3498/api/v1/tasks/999
-404
-```
+## 5. Creating twice
 
-Non-numeric id → `400` from the id guard, before any store lookup:
+The client sends `POST /orders`. The connection breaks before the answer comes. Did it work? If they send it again, there may be two orders. For anything with money, accept an [`Idempotency-Key`](../../Production/25-reliability/03-idempotency.md): the same key gives the same answer, and only one order.
 
-```console
-$ curl http://localhost:3498/api/v1/tasks/abc
-{"error":"id must be a positive integer"}
-```
+## 6. Many at once (For later)
 
-## 4. Replace — `PUT`
-
-`PUT` means **"make the resource look exactly like this"**. Fields you omit are reset,
-not preserved.
-
-```js
-router.put('/tasks/:id', requireJson, (req, res) => {
-  const { value, errors } = validateTask(req.body);      // full validation
-  if (errors) throw unprocessable(errors);
-  const task = store.replace(req.taskId, { title: value.title, done: value.done ?? false });
-  if (!task) throw notFound('task');
-  res.json(task);
-});
-```
-
-Verified — the task had `done: true`, then a `PUT` without `done` reset it:
-
-```console
-$ curl -X PUT -H 'content-type: application/json' -d '{"title":"only title"}' \
-       http://localhost:3498/api/v1/tasks/2
-{"id":2,"title":"only title","done":false,...}      ← done reset from true to false
-```
-
-That is PUT working correctly. If it surprises you, you wanted PATCH.
-
-`PUT` is **idempotent**: sending the same body twice leaves the same state (the
-`updatedAt` timestamp moves, which is a side effect of your implementation, not of the
-method). It's safe to retry.
-
-## 5. Partial update — `PATCH`
-
-`PATCH` sends only the fields that change:
-
-```js
-router.patch('/tasks/:id', requireJson, (req, res) => {
-  const { value, errors } = validateTask(req.body, { partial: true });
-  if (errors) throw unprocessable(errors);
-  if (Object.keys(value).length === 0) throw badRequest([{ field: 'body', message: 'no updatable fields' }]);
-
-  const task = store.patch(req.taskId, value);
-  if (!task) throw notFound('task');
-  res.json(task);
-});
-```
-
-Verified — the same task now keeps its `title` while flipping `done`:
-
-```console
-$ curl -X PATCH -H 'content-type: application/json' -d '{"done":true}' \
-       http://localhost:3498/api/v1/tasks/2
-{"id":2,"title":"only title","done":true,...}       ← title preserved
-```
-
-Two guardrails worth keeping:
-
-- **Reject an empty patch** (`{}` → `400`), otherwise a typo'd field silently does
-  nothing: `{"titel":"x"}` would be a no-op success.
-- **Reject unknown fields**, or at least log them (the demo warns). Silently ignoring
-  `{"isAdmin":true}` is how mass-assignment bugs stay invisible.
-
-JSON Merge Patch (RFC 7386) is the common `PATCH` body format: keys are merged, and
-`null` deletes. It's what `Object.assign(task, body)` approximates — with the caveat
-that `PUT`-style semantics and `PATCH`-style semantics must not be mixed in one route.
-
-## 6. Delete — `DELETE`
-
-```js
-router.delete('/tasks/:id', (req, res) => {
-  if (!store.remove(req.taskId)) throw notFound('task');
-  res.status(204).end();
-});
-```
-
-```console
-$ curl -o /dev/null -w '%{http_code} (body %{size_download} bytes)\n' -X DELETE http://localhost:3498/api/v1/tasks/1
-204 (body 0 bytes)
-
-$ curl -X DELETE http://localhost:3498/api/v1/tasks/1
-404 {"error":"task not found"}
-
-$ curl -o /dev/null -w '%{http_code}\n' http://localhost:3498/api/v1/tasks/1
-404
-```
-
-Note the idempotency nuance: the **effect** is idempotent (the resource ends up gone
-either way), but the **status code differs** on the second call — `404`. Both are
-defensible:
-
-- `404` tells the client "it wasn't there" (what the demo does; useful for debugging).
-- `204` on every call is friendlier to retrying clients.
-
-Pick one, document it, and don't return a body with `204`.
-
-## 7. `HEAD` and `OPTIONS` come with it
-
-`HEAD` is answered by the `GET` handler with the body stripped:
-
-```console
-$ curl -I http://localhost:3498/api/v1/tasks
-HTTP/1.1 200 OK
-Content-Type: application/json; charset=utf-8
-(no body)
-```
-
-`OPTIONS` needs an explicit reply once you add a catch-all 404 — the router's
-automatic one never runs (this is a real, verified trap; see
-[Routing §4](../10-routing/01-http-methods.md)). The demo's `allow()` handles both:
-
-```js
-const allow = (...methods) => {
-  const advertised = [...methods, 'HEAD', 'OPTIONS'];
-  return (req, res, next) => {
-    if (req.method === 'OPTIONS') return res.set('Allow', advertised.join(', ')).status(204).end();
-    if (methods.includes(req.method) || req.method === 'HEAD') return next();
-    res.set('Allow', advertised.join(', ')).status(405).json({ error: 'method not allowed', allow: advertised });
-  };
-};
-```
-
-```console
-$ curl -i -X OPTIONS http://localhost:3498/api/v1/tasks
-HTTP/1.1 204 No Content
-Allow: GET, POST, HEAD, OPTIONS
-
-$ curl -i -X PUT -H 'content-type: application/json' -d '{}' http://localhost:3498/api/v1/tasks
-HTTP/1.1 405 Method Not Allowed
-Allow: GET, POST, HEAD, OPTIONS
-{"error":"method not allowed","allow":["GET","POST","HEAD","OPTIONS"]}
-```
-
-The first version of this middleware I wrote returned `405` for `OPTIONS` and `HEAD`
-too, because it only allowed the declared methods. That's the kind of detail a
-`curl -X OPTIONS` one-liner catches immediately.
-
-## 8. Safety and idempotency
-
-| Method | Safe | Idempotent | Why |
-|---|---|---|---|
-| `GET` | ✅ | ✅ | no state change |
-| `HEAD` | ✅ | ✅ | `GET` without the body |
-| `OPTIONS` | ✅ | ✅ | capability query |
-| `PUT` | ❌ | ✅ | same body → same state |
-| `DELETE` | ❌ | ✅ | ends up gone either way |
-| `POST` | ❌ | ❌ | each call may create a new thing |
-| `PATCH` | ❌ | usually | depends on the patch (`+1` isn't) |
-
-Why it matters operationally: retries. A network timeout on `PUT`/`DELETE` can be
-retried blindly; a timed-out `POST` must use an idempotency key
-(`Idempotency-Key: <uuid>` stored with the result) or you get duplicates.
-
-## 9. Bulk operations
-
-Sooner or later a client asks for "delete 500 tasks". Options, in order of preference:
-
-```js
-// 1. the client sends 500 requests (parallelised) — no new API surface
-DELETE /api/v1/tasks/1 … /500
-
-// 2. a documented bulk endpoint with explicit semantics
-POST /api/v1/tasks/bulk-delete      { "ids": [1, 2, 3] }   → 200 { "deleted": 3, "missing": [] }
-DELETE /api/v1/tasks?done=true                              → ⚠️ dangerous, needs auth + limits
-
-// 3. an async job, when it's slow
-POST /api/v1/task-purges            → 202 Accepted + Location: /api/v1/task-purges/9
-GET  /api/v1/task-purges/9          → { "status": "running", "processed": 120 }
-```
-
-The `202 Accepted` variant is the right answer for anything that takes more than a
-second or two: the request returns immediately, and progress is itself a resource.
-
-## 10. Method hygiene
-
-- **Never** put a side effect behind `GET` or `HEAD`.
-- **Never** send a body with `GET` (clients and proxies may drop it) or `DELETE`
-  (unevenly supported).
-- **Return the created/updated resource** from `POST`/`PUT`/`PATCH` so clients don't
-  need a follow-up `GET`.
-- **`204` means no body** — `res.status(204).end()`, not `.json(...)`.
-- **Don't invent methods.** If you need `POST /tasks/7/undelete`, model it as a state
-  change or a sub-resource (note 02, §5).
-
-## 11. Cheat sheet
+"Mark these 200 as done." 200 single requests are slow. So:
 
 ```
-POST   /tasks        201 + Location + body (create)         not idempotent
-GET    /tasks        200 + { data, meta }                   safe, cacheable
-GET    /tasks/:id    200 / 304 / 404                        safe, cacheable
-PUT    /tasks/:id    200 (full replace, omitted = reset)    idempotent
-PATCH  /tasks/:id    200 (partial, empty patch = 400)       usually idempotent
-DELETE /tasks/:id    204 (no body) / 404                    idempotent in effect
-HEAD   /tasks        same headers as GET, no body           free
-OPTIONS /tasks       204 + Allow                            explicit once you 404
+POST /tasks/batch   {"ids": [1, 2, 3], "done": true}
 ```
+
+Decide and write down: if number 2 fails, does it apply to **all or none**, or to each on its own? "All or none" is easier for everyone. And set a maximum.
+
+If it takes longer than a few seconds, answer with `202 Accepted` and an address where one can ask how far it is: [topic 24](../../Production/24-background-jobs-and-queues/).
+
+## Practice
+
+An app shows a product with stock 5. Two people click on "+1" at the same time. The app sends `PATCH /products/9 {"stock": 6}`. What's in there afterwards, and what would be better?
+
+<details>
+<summary>Answer</summary>
+
+6 instead of 7. Both have seen 5 and calculated 6.
+
+`If-Match` would tell the second person, but that's annoying here: there's no real conflict. Better: send the **change**, not the result. `POST /products/9/movements {"amount": 1}`, and in the database `stock = stock + 1`. And you get the history of all movements for free.
+
+</details>
+
+## Cheat sheet
+
+```
+POST → 201 + Location + the thing
+PATCH: missing = don't touch, null = delete
+PUT: missing = back to the default
+DELETE → 204, the second time 404
+If-Match + version → 412           nobody overwrites anybody
+UPDATE … WHERE version = $3        check and write in one step
+amounts: send the change (+1), not the result (6)
+```
+
+---
+
+[← 02. Naming things](./02-resource-naming-conventions.md) · [12 index](./README.md) · **Next:** [04. Status codes](./04-proper-status-codes.md) →

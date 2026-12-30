@@ -1,78 +1,52 @@
 # RESTful API Design
 
-REST is not a library, a header, or a folder structure. It's a set of constraints that
-make an HTTP API predictable: URLs that name **things**, methods that say **what
-happens to them**, and status codes that say **how it went**.
+> An API is a promise. As soon as somebody has built on it, you can't change it any more just because you've had a better idea.
 
-```js
-GET    /api/v1/tasks        → 200  { data: [...], meta: {...} }
-POST   /api/v1/tasks        → 201  Location: /api/v1/tasks/7
-GET    /api/v1/tasks/7      → 200  { id: 7, ... }
-PUT    /api/v1/tasks/7      → 200  (full replacement)
-PATCH  /api/v1/tasks/7      → 200  (partial update)
-DELETE /api/v1/tasks/7      → 204  (no body)
-GET    /api/v1/tasks/999    → 404  { error: "task not found" }
-PUT    /api/v1/tasks        → 405  Allow: GET, POST, HEAD, OPTIONS
+> **Verification:** all answers shown here come from the [example API](./examples/), with Express 5.3 and Node.js 26.15. Its tests pass, and they notice it if I plant faults.
+
+## Notes
+
+| # | Note | The thing courses forget |
+|---|---|---|
+| 1 | [What is REST?](./01-what-is-rest.md) | the one part that really matters |
+| 2 | [Naming things](./02-resource-naming-conventions.md) | what do you do with "cancel the order"? |
+| 3 | [Create, read, update, delete](./03-crud-mapped-to-http-methods.md) | two people, one record, one lost change |
+| 4 | [Status codes](./04-proper-status-codes.md) | `200 {"success": false}` |
+| 5 | [Versions](./05-api-versioning.md) | a new field can also break something |
+| 6 | [A complete API](./06-building-a-complete-crud-api.md) | all of it together, with tests |
+
+**New to this?** 1 to 4, then try 6. Read 5 when somebody else uses your API.
+
+## On one page
+
+```mermaid
+flowchart LR
+  a["GET /v1/tasks/7"] --> b["<b>method</b><br/>what should happen?"]
+  a --> c["<b>address</b><br/>which thing?"]
+  d["200 OK<br/>ETag: 3<br/>{ title: … }"] --> e["<b>status</b><br/>how did it go?"]
+  d --> f["<b>headers</b><br/>things about the answer"]
+  d --> g["<b>body</b><br/>the thing itself"]
 ```
 
-Every line above was captured from a working API built for
-[note 06](./06-building-a-complete-crud-api.md), running on Express 5.3.0 / Node
-v22.22.3.
+| | |
+|---|---|
+| `GET /v1/tasks` | the list, in pages |
+| `POST /v1/tasks` | a new one → `201` and `Location` |
+| `GET /v1/tasks/7` | one of them |
+| `PATCH /v1/tasks/7` | change a part |
+| `DELETE /v1/tasks/7` | away with it → `204` |
 
-| # | Note | Covers |
-|---|------|--------|
-| 01 | [What is REST?](./01-what-is-rest.md) | the constraints, REST vs RPC, what "stateless" really costs |
-| 02 | [Resource naming](./02-resource-naming-conventions.md) | nouns, plurals, nesting, query vs path |
-| 03 | [CRUD → HTTP methods](./03-crud-mapped-to-http-methods.md) | POST/GET/PUT/PATCH/DELETE, idempotency, 405 |
-| 04 | [Status codes](./04-proper-status-codes.md) | which code for which outcome, error bodies |
-| 05 | [API versioning](./05-api-versioning.md) | `/api/v1`, alternatives, deprecation |
-| 06 | [Complete CRUD API](./06-building-a-complete-crud-api.md) | the whole thing, file by file |
+If somebody knows this table, they can guess three quarters of your API without documentation. **That's the whole point of REST: no surprises.**
 
-## The one-page model
+## Try it
 
-```
-URL        names a resource            /tasks, /tasks/7, /tasks/7/comments
-method     names the operation         GET, POST, PUT, PATCH, DELETE
-status     reports the outcome         2xx ok · 3xx cached · 4xx your fault · 5xx ours
-body       carries the representation  JSON in, JSON out
-headers    carry the metadata          Location, ETag, Allow, Deprecation
+```console
+$ cd Express/12-restful-api-design/examples && npm ci && npm start
+$ npm test
 ```
 
-A URL should be readable as a **noun phrase**. If you need a verb in it, the design
-is probably wrong — with a few well-known exceptions covered in note 02.
+This is only one way to build an API. For live data, there are [WebSockets and SSE](../../BeyondREST/26-realtime-webhooks-uploads/). For services among themselves, there's [gRPC, and for apps with many kinds of screens, GraphQL](../../BeyondREST/27-graphql-and-grpc/).
 
-## The rules that matter most
+---
 
-1. **Plural nouns in paths.** `/tasks`, not `/task`, `/getTasks`, or `/task_list`.
-2. **The method is the verb.** `DELETE /tasks/7`, never `GET /tasks/7/delete`.
-3. **Status codes carry meaning.** `201` + `Location` on create, `204` on delete,
-   `404` for a missing resource, `422` for an invalid body. Never `200 {ok:false}`.
-4. **Statelessness.** Every request carries its own credentials; nothing about the
-   caller lives in server memory between requests.
-5. **Filtering, sorting, and pagination live in the query string**, not in new paths.
-6. **Errors are a documented shape**, not a stack trace — `{ error, details }`
-   consistently, with 5xx details logged and not returned.
-7. **Version the URL when you must break compatibility**, and only then:
-   `/api/v1/...` → `/api/v2/...`.
-
-## What these notes assume
-
-You've read [Routing](../10-routing/) and [Middleware](../11-middleware/) — this topic
-is the *design* layer on top of them: what to build, not how the router matches it.
-
-- [Routing](../10-routing/) — `req.params`, `req.query`, `req.body`, routers
-- [Middleware](../11-middleware/) — error handlers, 404s, ordering
-- [How the Internet Works](../../Foundations/01-how-the-internet-works/) — the verbs and
-  status codes at the HTTP level
-
-## A design smell test
-
-Before shipping an endpoint, check:
-
-- Can I tell what it does from `METHOD /path` alone?
-- Does the success code distinguish *created* from *updated* from *deleted*?
-- Does every failure have the right 4xx, or does everything return 400?
-- If the client retries it blindly, is that safe (GET/PUT/DELETE) or duplicated
-  (POST)?
-- Will adding a field next month break an existing client? (If yes, it's a versioning
-  problem, not a design problem — see note 05.)
+[← 11. Middleware](../11-middleware/) · [Express](../README.md) · **Next:** [01. What is REST?](./01-what-is-rest.md) →

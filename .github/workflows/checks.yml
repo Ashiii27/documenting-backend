@@ -34,6 +34,8 @@ jobs:
         working-directory: Testing/21-testing/examples/node
       - run: node --test
         working-directory: Operations/28-docker-cicd-deployment/examples
+      - run: npm ci --no-audit --no-fund && npm test
+        working-directory: Express/12-restful-api-design/examples
       - name: Run the acceptance test against the ticket shop
         run: |
           PORT=4001 node server.mjs &
