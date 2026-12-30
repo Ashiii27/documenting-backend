@@ -106,6 +106,13 @@ note says that too.
 - **[Testing](./Testing/)** — knowing that it works, and changing it without fear.
   - [Testing a Backend](./Testing/21-testing/) — tests that notice mistakes, fakes and
     real databases, API tests, and tests that only fail sometimes.
+- **[Production](./Production/)** — staying fast and staying up when things break.
+  - [Caching](./Production/23-caching/) — what a cache really saves, HTTP caching, stale
+    data, stampedes and running Redis.
+  - [Background Jobs and Queues](./Production/24-background-jobs-and-queues/) — a queue
+    built from scratch, jobs that run twice, the outbox, and choosing a broker.
+  - [Reliability](./Production/25-reliability/) — timeouts, retries, idempotency keys,
+    circuit breakers, and deciding how reliable is enough.
 - **[Languages](./Languages/)** — the same ideas outside JavaScript.
   - [One API, Five Languages](./Languages/18-one-api-five-languages/) — one small API in
     Node.js, Python, Go, Java and C#, checked by one shared test.

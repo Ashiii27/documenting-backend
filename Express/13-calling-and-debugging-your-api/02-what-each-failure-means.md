@@ -102,7 +102,7 @@ work**.
 
 "The payment timed out, so I sent it again" is how customers get charged twice. An
 **idempotency key** is a unique id you send with the request so the server can recognise a
-repeat and return the first result. Topic 25 in the [roadmap](../../ROADMAP.md) builds one.
+repeat and return the first result. [Idempotency](../../Production/25-reliability/03-idempotency.md) builds one.
 
 ## Always set a timeout
 

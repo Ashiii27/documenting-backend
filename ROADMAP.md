@@ -90,9 +90,9 @@ have a failing test that proves whether it is possible.
 
 | # | Topic | Status |
 |---|---|---|
-| 23 | Caching | 🚧 |
-| 24 | Background jobs and message queues | 🚧 |
-| 25 | Reliability: timeouts, retries, idempotency, rate limits | 🚧 |
+| 23 | [Caching](./Production/23-caching/) | ✅ |
+| 24 | [Background Jobs and Queues](./Production/24-background-jobs-and-queues/) | ✅ |
+| 25 | [Reliability](./Production/25-reliability/): timeouts, retries, idempotency | ✅ |
 
 **Move on when you can:** switch off a service your API depends on and show that
 the API slows down or degrades, but does not fall over.
@@ -142,14 +142,14 @@ come after, and where this course answers them.
 
 | Question | Topic |
 |---|---|
-| The payment succeeded but the response was lost. Is it safe to retry? | 25 |
-| Why does the API freeze when the database pool runs out? | [22](./Database/22-databases-in-depth/04-connection-pools.md), 25 |
+| The payment succeeded but the response was lost. Is it safe to retry? | [25](./Production/25-reliability/03-idempotency.md) |
+| Why does the API freeze when the database pool runs out? | [22](./Database/22-databases-in-depth/04-connection-pools.md), [25](./Production/25-reliability/01-timeouts.md) |
 | Why did adding a column lock the whole table? | [22](./Database/22-databases-in-depth/05-changing-tables-safely.md) |
 | Two requests update the same row. Who wins? | [22](./Database/22-databases-in-depth/02-transactions-and-isolation.md) |
 | Why does page 5,000 load so much slower than page 1? | [22](./Database/22-databases-in-depth/01-indexes-and-query-plans.md) |
 | What happens to running requests when you deploy? | 28 |
-| A popular cache key just expired. Why did the database fall over? | 23 |
-| The job ran twice. Was that a bug? | 24 |
+| A popular cache key just expired. Why did the database fall over? | [23](./Production/23-caching/04-when-a-popular-key-expires.md) |
+| The job ran twice. Was that a bug? | [24](./Production/24-background-jobs-and-queues/03-the-job-ran-twice.md) |
 | How do you log a user out when the token is still valid? | [19](./Security/19-authentication-and-authorization/03-staying-logged-in.md) |
 | Why is money stored as an integer and not a float? | [22](./Database/22-databases-in-depth/06-column-types-that-bite.md) |
 | Which time zone do you store? | [22](./Database/22-databases-in-depth/06-column-types-that-bite.md) |
