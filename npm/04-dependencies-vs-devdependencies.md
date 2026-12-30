@@ -1,246 +1,98 @@
 # dependencies vs devDependencies
 
-`package.json` has **five** dependency fields. Putting a package in the wrong one
-is the most common cause of "works locally, crashes in production".
+> On your computer everything works. On the server: `Cannot find package`. The code is the same, down to the last letter.
 
-## 1. The five fields
+> **Verification:** run with npm 11.21 and Node.js 26.15.
 
-| Field | Needed at | Installed by `npm ci` | Installed by `npm ci --omit=dev` |
-|---|---|---|---|
-| `dependencies` | **runtime** | ✅ | ✅ |
-| `devDependencies` | build / test / lint only | ✅ | ❌ |
-| `peerDependencies` | provided by the **consumer** | resolved + checked | ✅ (checked) |
-| `optionalDependencies` | runtime, might fail | ✅ (failures tolerated) | ✅ |
-| `bundledDependencies` | shipped inside your tarball | from the tarball | from the tarball |
+## 1. Two lists
 
-## 2. `dependencies` — code that runs in production
+A cook needs flour for the cake, and a cookbook to learn from. The guests only get the cake. So there are two lists:
 
-Anything your application `require`s/`import`s **while serving traffic**:
+| | `dependencies` | `devDependencies` |
+|---|---|---|
+| Question | does the **running app** need it? | do only **you** need it? |
+| Examples | express, pg, zod, pino | eslint, prettier, typescript, testing tools |
+| Command | `npm install express` | `npm install --save-dev eslint` |
+| On the server | is installed | is left out |
+
+Leaving things out is good: a smaller image, a faster start, and fewer packages in which a hole could be found.
+
+## 2. The classic mistake
+
+I put `ms` into the wrong list, and used it in `server.js`:
+
+```console
+$ node server.js                  # at home
+2d
+$ npm ci --omit=dev               # like on the server
+$ node server.js
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'ms' imported from …/server.js
+```
+
+At home, both lists are installed. So you don't notice anything until the deployment. The repair: `npm install ms` (without `--save-dev`) moves it to the other list.
+
+**Test it before the server does.** Your check on GitHub should start the app once with `--omit=dev`. If you build a [Docker image](../Operations/28-docker-cicd-deployment/) there and open `/health`, you've done that already.
+
+⚠️ The other direction is sneaky, too. With `NODE_ENV=production` in the environment, `npm ci` leaves out the tools **without** being asked. In my test, `node_modules` was empty. If your build says `tsc: not found`, that's why. `npm ci --include=dev` helps.
+
+## 3. And TypeScript?
+
+`typescript` and all `@types/…` belong to `devDependencies`. They're only needed for building. In Docker, you build in the first stage with everything, and copy the result into a second one, with only `dependencies`:
+
+```mermaid
+flowchart LR
+  a["stage 1<br/>npm ci, then build"] -->|"only dist/"| b["stage 2<br/>npm ci --omit=dev"] --> c["small image"]
+```
+
+## 4. `peerDependencies` (For later)
+
+These are for packages that plug into another one. A plugin for ESLint says: "I need ESLint, but please take the one **you** already have."
+
+You'll meet them as an error:
+
+```
+npm error ERESOLVE unable to resolve dependency tree
+```
+
+Translated: plugin A wants ESLint 9, but you have 10. What to do:
+
+1. Is there a newer version of the plugin? Nearly always the solution.
+2. If not: can you stay with the older ESLint for now?
+3. `--legacy-peer-deps` or `--force`: "install it anyway". Only if you know why. The conflict is still there, you just don't see it any more.
+
+## 5. A hole deep down (For later)
+
+`npm audit` complains about a package that you've never installed yourself. Express needs A, A needs B, and B has a hole. A isn't repaired yet. Then you can force a version:
 
 ```json
-"dependencies": {
-  "express": "^4.18.2",
-  "pg": "^8.13.0",
-  "zod": "^3.23.8"
-}
+"overrides": { "b": "^2.4.1" }
 ```
 
-```bash
-npm install express            # default → dependencies
-npm install express -P         # --save-prod (explicit)
-```
+Write down why, and remove it once A has caught up. pnpm has this too, and in yarn it's called `resolutions`.
 
-Ask: *"if this package were missing, would the running app break?"* If yes →
-`dependencies`.
+## In your language
 
-## 3. `devDependencies` — tooling that builds and tests
+| Language | Only for development |
+|---|---|
+| Node.js | `npm install --save-dev x`, `npm ci --omit=dev` |
+| Python (uv) | `uv add --dev x`, `uv sync --no-dev` |
+| Go | not needed. Only what's imported gets into the program |
+| Java (Maven) | `<scope>test</scope>` |
+| C# | a separate test project, or `PrivateAssets="all"` |
 
-```json
-"devDependencies": {
-  "typescript": "^5.6.0",
-  "vitest": "^2.1.0",
-  "eslint": "^9.12.0",
-  "nodemon": "^3.1.0"
-}
-```
+Go's answer is elegant. The compiler puts everything that's used into one file. Nothing can be missing on the server.
 
-```bash
-npm install -D vitest
-npm install --save-dev vitest
-```
-
-These are installed during development and CI, but **not** in a production image.
-Nothing at runtime should reference them.
-
-### The classic production failure
-
-```json
-// ❌ wrong
-"dependencies": { "express": "^4.18.2" },
-"devDependencies": { "dotenv": "^16.4.5", "helmet": "^7.1.0" }
-```
-
-```dockerfile
-RUN npm ci --omit=dev
-```
-
-```js
-require('dotenv').config();
-// Error: Cannot find module 'dotenv'
-```
-
-The fix is one line in `package.json` — but the symptom (a crash *only* in the
-production image) sends people looking in entirely the wrong place. It's worth a
-CI check that builds the production install and starts the app once.
-
-Note that `NODE_ENV=production` also causes `npm install` to omit dev
-dependencies. Verified in a clean project:
+## Cheat sheet
 
 ```
-$ NODE_ENV=production npm install
-node_modules/ → ms          (devDependency is-number absent)
-
-$ npm install --omit=dev
-node_modules/ → ms
+does the running app need it?     dependencies
+only I need it?                   --save-dev
+npm ci --omit=dev                 like on the server. Try it!
+NODE_ENV=production               leaves out dev tools without asking
+ERESOLVE                          a plugin wants another version. Update it
+"overrides"                       force a version deep down. Temporarily
 ```
 
-That implicit behaviour is why some old Dockerfiles "worked" without
-`--omit=dev` — and why a `NODE_ENV` typo can silently change what gets installed.
+---
 
-## 4. `peerDependencies` — the plugin contract
-
-A package that *needs the host project to provide* something:
-
-```json
-// eslint-plugin-foo/package.json
-"peerDependencies": {
-  "eslint": ">=8"
-}
-```
-
-Meaning: "I plug into ESLint, but I don't ship it — you must have a compatible
-one." This is how plugins share a single instance of their host (two copies of
-React or ESLint break in subtle ways).
-
-History and behaviour:
-
-- **npm 3–6**: peers were only warned about; you installed them yourself.
-- **npm 7+**: peers are **installed automatically** if missing, and conflicts
-  raise `ERESOLVE`.
-
-```
-npm error ERESOLVE could not resolve
-npm error While resolving: my-app@1.0.0
-npm error Found: react@17.0.2
-npm error Could not resolve dependency:
-npm error peer react@"^18.0.0" from react-dom@18.2.0
-```
-
-Fixes, in order of correctness:
-
-1. **Align the versions.** Upgrade React, or use a plugin that supports your version.
-2. **`--legacy-peer-deps`** — installs as npm 6 did (ignores peers). Masks the
-   problem; may produce a broken tree.
-3. **`--force`** — even more permissive. Last resort, and document *why*.
-
-`peerDependenciesMeta` marks a peer as optional:
-
-```json
-"peerDependencies": { "canvas": "^2.0.0" },
-"peerDependenciesMeta": { "canvas": { "optional": true } }
-```
-
-## 5. `optionalDependencies` — nice to have
-
-```bash
-npm install --save-optional fsevents
-```
-
-If the install fails (unsupported platform, missing compiler), npm continues. The
-canonical example is `fsevents` (macOS-only file watching):
-
-```js
-try {
-  const fsevents = require('fsevents');      // may not exist on Linux
-} catch {
-  // fall back to polling
-}
-```
-
-Use for genuine platform- or feature-specific extras — never for something the
-app requires.
-
-## 6. `overrides` — force a version anywhere in the tree
-
-When a transitive dependency has a CVE fix you can't reach otherwise:
-
-```json
-"overrides": {
-  "ms": "2.1.3",
-  "some-parent": {
-    "vulnerable-child": "^2.0.0"
-  }
-}
-```
-
-Verified behaviour, including a trap:
-
-```
-# transitive override (debug → ms declared ^2.1.3) — WORKS
-"dependencies": { "debug": "^4.3.4" },
-"overrides":    { "ms": "2.1.1" }
-→ installed ms: 2.1.1   (debug still declares ^2.1.3)
-
-# direct dependency + mismatched override — FAILS
-"dependencies": { "ms": "^2.1.0" },
-"overrides":    { "ms": "2.1.1" }
-→ npm error code EOVERRIDE
-  npm error Override for ms@^2.1.0 conflicts with direct dependency
-
-# fix: make the direct spec match the override
-"dependencies": { "ms": "2.1.1" },
-"overrides":    { "ms": "2.1.1" }        → ✅ installs 2.1.1
-```
-
-So: overrides are for **transitive** deps. For a direct dep, change the direct
-version instead. Also note overrides are a temporary measure — remove them once
-the upstream package publishes its own fix, or they silently pin you to an old
-version forever.
-
-## 7. Installing subsets
-
-```bash
-npm ci --omit=dev              # production: dependencies + optional
-npm ci --omit=optional
-npm ci --omit=peer
-npm install --include=dev      # force dev deps in (e.g. NODE_ENV=production CI)
-npm ls --omit=dev              # tree as production sees it
-```
-
-`npm ls --omit=dev` after a normal install is a good pre-deploy check: it shows
-what production would actually have.
-
-## 8. Decision guide
-
-```
-Does the code run when the server handles a request?
-├─ Yes → dependencies
-└─ No
-   ├─ Only for building/testing/linting → devDependencies
-   ├─ It's a plugin that needs a host package → peerDependencies
-   ├─ It's an optional/platform-specific extra → optionalDependencies
-   └─ It must be inside my published tarball → bundledDependencies
-```
-
-Rules of thumb:
-
-- **Applications**: be generous with `devDependencies` (build tools, test
-  runners, type definitions) and keep `dependencies` minimal — every one is
-  attack surface and image size.
-- **Libraries**: `dependencies` are installed by consumers, so keep them few and
-  stable. Anything the *consumer* must also have (React, a driver) belongs in
-  `peerDependencies`.
-- **`@types/*` packages are always `devDependencies`** — they exist at compile
-  time only.
-- **Test and lint tooling never goes in `dependencies`**, even if CI runs it.
-  CI does a full install.
-
-## 9. Reference
-
-```json
-{
-  "dependencies":            { "runtime":  "^1.0.0" },
-  "devDependencies":         { "build":    "^1.0.0" },
-  "peerDependencies":        { "host":     "^18.0.0" },
-  "peerDependenciesMeta":    { "host":     { "optional": false } },
-  "optionalDependencies":    { "platform": "^1.0.0" },
-  "overrides":               { "transitive": "1.2.3" }
-}
-```
-
-```bash
-npm i pkg / -D / -O / -P      add to a field
-npm ci --omit=dev             production install
-npm ls --omit=dev             production view
-npm explain pkg               why is this here
-```
+[← 03. Installing packages](./03-installing-packages.md) · [npm index](./README.md) · **Next:** [05. Version numbers](./05-semantic-versioning.md) →

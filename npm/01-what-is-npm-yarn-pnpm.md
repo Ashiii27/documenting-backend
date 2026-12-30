@@ -1,193 +1,90 @@
 # What is npm / yarn / pnpm
 
-## 1. Three things called "npm"
+> You need a date as "2 days ago". Somebody has written that already. In fact, forty people have. Which one do you let into your house?
 
-The word covers the registry, the CLI, and the company. Being precise about which
-one you mean clears up a lot:
+## 1. What is a package?
 
-| Thing | What it is |
+A folder with code and a `package.json`, which somebody has put on the internet. More than three million of them are at [npmjs.com](https://www.npmjs.com). "npm" is the name of this place, and also of the program that fetches them.
+
+```console
+$ npm install express
+added 68 packages in 3s
+```
+
+You wanted one, and got 68. Express needs other packages, and those need others again:
+
+```mermaid
+flowchart LR
+  y["your app"] --> e["express"]
+  e --> d["debug"] --> m["ms"]
+  e --> s["send"] --> m
+  e --> o["… 64 more"]
+```
+
+`npm ls ms --all` shows you who has brought a package along. It's called a **transitive** dependency: you've never asked for it, but it runs with all the rights of your app.
+
+## 2. Do I need it at all?
+
+Each package saves you work today, and makes some later: updates, security holes, and one day it isn't maintained any more. So first look at what Node can do already:
+
+| Old package | Today built in |
 |---|---|
-| **The registry** | `https://registry.npmjs.org` — a giant database of published packages and their tarballs |
-| **The CLI** | the `npm` command, bundled with Node |
-| **npm, Inc.** | the company that runs the registry (owned by GitHub since 2020) |
+| `axios`, `node-fetch` | `fetch` |
+| `uuid` | `crypto.randomUUID()` |
+| `dotenv`, `nodemon` | [`--env-file`, `--watch`](../Foundations/09-essential-dev-tools/) |
+| `rimraf`, `mkdirp` | `fs.rm`, `fs.mkdir` with `recursive` |
+| `lodash` for `cloneDeep`, `groupBy` | `structuredClone`, `Map.groupBy` |
 
-A **package manager** does four jobs: resolve a dependency graph, download and
-unpack tarballs, link binaries, and record exactly what it resolved (the lockfile).
+On the other hand, there are things that you should **never** write yourself: passwords, encryption, database drivers, time zones. There, thousands of people have already found the mistakes that you'd still have to make.
 
-## 2. What a package actually is
+## 3. Is it a good one? Two minutes that are worth it
 
-A package is a folder with a `package.json` plus some files, published as a
-tarball. When you `npm publish`, npm tars the folder (respecting the `files`
-field), computes an integrity hash, and uploads it.
+On its page at npmjs.com and on GitHub, look at:
 
-```bash
-npm pack              # build the tarball locally — exactly what would be published
-tar -tzf my-pkg-1.0.0.tgz   # what's inside it
-```
-
-That's worth doing before your first publish: it shows precisely which files leak
-out, and which are missing.
-
-The **registry** is just an HTTP API over that idea:
-
-```
-GET /express                  → metadata: versions, dist-tags, tarball URLs
-GET /express/-/express-4.18.2.tgz   → the tarball
-```
-
-You can point npm at a different one (a corporate proxy, a private registry, a
-local cache):
-
-```bash
-npm config set registry https://registry.example.com/
-# or per-project, in .npmrc
-```
-
-## 3. The three package managers
-
-### npm
-
-Bundled with Node, so it's always there. Layout:
-
-```
-node_modules/
-├── express/            ← direct dep
-├── ms/                 ← transitive dep, HOISTED to the top level
-└── .package-lock.json  ← npm's internal view
-```
-
-**Hoisting** is the key design point: npm flattens the tree as much as it can so
-that `require('ms')` works from anywhere. The cost is that unrelated code can
-`require` a package it never declared ("ghost" or "phantom" dependencies) — it
-happens to be there.
-
-### yarn
-
-Two completely different tools share the name:
-
-| | Yarn 1 ("classic") | Yarn 2+ ("berry") |
+| | Good sign | Bad sign |
 |---|---|---|
-| `node_modules` | yes, flat like npm | optional — **PnP** by default (no `node_modules`) |
-| Lockfile | `yarn.lock` (v1 format) | `yarn.lock` (v2+ format, YAML) |
-| Install speed | fast for its time | fast, with a real cache |
-| Plug'n'Play | ❌ | ✅ resolves from a `.pnp.cjs` map, no disk unpacking |
+| **The name** | exactly the one from the official documentation | one letter different |
+| Last version | some months ago | five years ago, with 200 open problems |
+| Downloads | many, and for years | 40, or a sudden jump |
+| Its own dependencies | none, or few | 80 for a small task |
+| Who? | several people, or a company | one account, since last week |
 
-PnP eliminates the "phantom dependency" problem and speeds up installs, at the
-cost of editor/tooling support — which is why many projects stay on
-`nodeLinker: node-modules`.
+The name is in bold for a reason. Attackers publish `expres` or `loadsh` and wait for typing mistakes. This is called **typosquatting**. Newer: names that an AI assistant has invented. Somebody notices which names are often invented, and publishes something under them. So look up a package before you install it, no matter who has recommended it.
 
-Yarn's historical advantages (lockfile correctness, speed, workspaces) have
-largely been matched by npm 7+. Its remaining draws are PnP, stricter installs,
-and Berry's plugin system.
+## 4. npm, yarn or pnpm?
 
-### pnpm
+They all fetch from the same place and read the same `package.json`. The difference is how they put things on your disk.
 
-The design that differs most, in a good way:
+| | npm | pnpm | yarn |
+|---|---|---|---|
+| Comes with Node | **yes** | no | no |
+| Lock file | `package-lock.json` | `pnpm-lock.yaml` | `yarn.lock` |
+| Disk space with many projects | each has its own copy | **shared** | depends on the version |
+| Uses undeclared packages | allows it | **refuses** | depends on the version |
 
-```
-~/.local/share/pnpm/store/v3/     ← ONE global content-addressable store
-project/node_modules/.pnpm/       ← real package dirs, hard-linked from the store
-project/node_modules/express      → symlink into .pnpm/
-```
+What does the last row mean? I installed a package that brings along `tea-helper`. My own `package.json` doesn't mention that one. And still:
 
-- **Hard links**, not copies: 20 projects using `lodash` share one copy on disk.
-- **Strict by default**: `node_modules` only contains what you declared, so
-  importing an undeclared package fails immediately — which surfaces bugs npm
-  hides.
-- **Fast CI**: `pnpm install --frozen-lockfile` with a store cache is typically
-  the quickest of the three.
-
-The costs: symlinks confuse some tooling (older bundlers, some native modules),
-and the layout is unfamiliar when debugging.
-
-## 4. Side-by-side
-
-| | npm | yarn 1 | yarn berry | pnpm |
-|---|---|---|---|---|
-| Ships with Node | ✅ | ❌ | ❌ | ❌ |
-| Lockfile | `package-lock.json` | `yarn.lock` | `yarn.lock` | `pnpm-lock.yaml` |
-| Layout | flat `node_modules` | flat `node_modules` | PnP or `node_modules` | symlinked store |
-| Phantom deps possible | ✅ | ✅ | ❌ (PnP) | ❌ |
-| Disk usage | per project | per project | per project (zip cache) | **shared store** |
-| Speed | good | good | good | best on repeat installs |
-| Monorepos | workspaces | workspaces | workspaces | workspaces (strongest) |
-| Strictness | low | low | high | high |
-
-"Best" is contextual. The real rules:
-
-1. **One manager per repo.** A mix of `package-lock.json` and `yarn.lock` means
-   two sources of truth and nobody knows which is correct.
-2. **The lockfile decides.** Whichever lockfile is committed is the manager in use.
-3. **Don't switch casually.** A switch rewrites the lockfile, so every dependency
-   may shift patch versions at once — a change best made in an isolated PR.
-
-Declare it so tooling and humans stay honest:
-
-```json
-// package.json
-{ "packageManager": "pnpm@9.12.0" }
+```console
+$ node phantom.mjs
+not in my package.json, but it works: ☕
 ```
 
-```bash
-corepack enable          # ships with Node; makes `pnpm`/`yarn` respect that field
+npm puts everything next to each other, so your code can reach it by accident. If the first package throws it out one day, **your** app breaks. pnpm only shows you what you've asked for.
+
+**My advice:** npm to learn. In a team, take what's there already (you can tell by the lock file). For large projects with many parts, look at pnpm. And **never two in the same project**, or you'll have two lock files that say different things.
+
+> If you read somewhere that you should type `corepack enable`: this helper came with Node for some years, but not any more. In Node 26 it's missing. Install pnpm as its [website](https://pnpm.io/installation) says.
+
+## Cheat sheet
+
+```
+built in already?             fetch, randomUUID, --watch, --env-file …
+exact name from the docs      one wrong letter can be an attack
+last version, who, how many dependencies?
+npm ls <name> --all           who brought this along?
+one tool per project          the lock file tells you which
 ```
 
-## 5. How resolution actually happens
+---
 
-For each dependency, the resolver:
-
-1. reads the **range** from `package.json` (`^4.18.0`);
-2. asks the registry (or its cache) for versions matching it;
-3. picks the highest matching version not excluded by the lockfile;
-4. records the exact version + tarball URL + integrity hash in the lockfile;
-5. downloads, unpacks into `node_modules`, and links `bin` entries into
-   `node_modules/.bin`.
-
-Two consequences worth internalising:
-
-- **`package.json` ranges are not what gets installed** once a lockfile exists.
-  The lockfile wins. That's the point.
-- **Transitive dependencies are someone else's ranges.** You don't control them —
-  which is why lockfiles plus `npm audit` are your only grip on the tree.
-
-```bash
-npm ls express           # where does express come from
-npm explain ms           # why is this version here
-npm view express versions --json | tail -5   # what exists upstream
-```
-
-## 6. Security posture
-
-Every install runs code: `postinstall` scripts, plus whatever the package does at
-runtime. Practical rules:
-
-```bash
-npm audit                  # known vulnerabilities in your tree
-npm audit fix              # bump within ranges (safe-ish)
-npm outdated               # what's behind
-npm ci --ignore-scripts    # install without running any lifecycle script
-```
-
-- **`--ignore-scripts`** in CI/comments-of-doubt is a strong mitigation against
-  malicious postinstall scripts (a real supply-chain attack vector).
-- **`npm ci` respects the lockfile's `integrity`**, so a tampered tarball fails.
-- **Typosquatting is real**: `crossenv` vs `cross-env`, `event-stream` incidents.
-  Check the package you're adding actually exists and is the one you meant.
-- **Pin what you can** in CI images; prefer `npm ci` over `npm install`.
-
-## 7. Which should you use?
-
-- **Default / learning / small projects:** npm. Zero setup, always present.
-- **Large monorepo:** pnpm or yarn workspaces — better linking, stricter trees.
-- **Existing project:** whatever its lockfile says. Don't be the person who
-  converts it.
-- **CI:** whichever you chose locally, with `ci`/`frozen-lockfile`/`immutable`.
-
-## 8. Summary
-
-- npm = registry + CLI; packages are tarballs with a `package.json`.
-- npm hoists a flat tree; pnpm uses a symlinked global store; yarn berry can skip
-  `node_modules` entirely.
-- Lockfile discipline > package manager choice. One manager, one lockfile,
-  committed.
-- `npm ci` for reproducibility; `npm audit` + `--ignore-scripts` for supply chain.
+[← npm index](./README.md) · **Next:** [02. `package.json`](./02-npm-init-package-json.md) →

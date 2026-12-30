@@ -1,181 +1,82 @@
 # `npx`
 
-`npx` runs a package binary **without a global install**. It's the answer to "I
-need to run this tool once" — and it's `npm exec` with a friendlier name.
+> `npx` fetches a program from the internet and starts it at once, with all your rights. Very practical. For attackers, too.
 
-```bash
-npx cowsay "hello"
+> **Verification:** run with npm 11.21.
+
+## 1. What it does
+
+It runs a tool without you having to install it for the whole computer:
+
+```mermaid
+flowchart LR
+  n["npx eslint ."] --> q{{"in node_modules?"}}
+  q -->|"yes"| a["runs that one"]
+  q -->|"no"| b["asks, fetches it from<br/>the internet, runs it"]
+  class a good
+  class b bad
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
 ```
 
-What it does:
+So there are two very different situations:
 
-1. Looks for the binary in **`./node_modules/.bin`** (and parent directories).
-2. If not found, prompts to download the package into a cache.
-3. Runs it, with that package's `bin` on `PATH`.
-4. Leaves your global prefix untouched.
-
-## 1. Local first — always
-
-```bash
-npm install -D cowsay
-npx cowsay -f tux "local first"
+```console
+$ npx eslint .                        # a tool of this project. Fine
+$ npx create-vite@latest my-app       # something from the internet, once
 ```
 
-Verified: with `cowsay` installed locally, `npx cowsay` ran the **local** version
-(`node_modules/.bin/cowsay` appeared in `.bin` after install). The remote registry
-is never contacted.
+In the first case, everyone in the team gets the same version, namely the one from the lock file. That's the best use for it.
 
-This matters for reproducibility:
+## 2. ⚠️ The question that you shouldn't just confirm
 
-```json
-{ "devDependencies": { "typescript": "5.6.3" } }
+```
+Need to install the following packages:
+  create-vite@9.4.2
+Ok to proceed? (y)
 ```
 
-```bash
-npx tsc --version     # uses 5.6.3 — the version in package.json
-tsc --version         # may fail entirely (not on PATH)
+If this comes for a tool that **should be installed** in your project, something's wrong. Either you're in the wrong folder, or you haven't run `npm ci` yet, or **you've mistyped the name**.
+
+The third is the dangerous one. Read the name once more before you press `y`. Somebody may own the package with the typing mistake.
+
+And one thing that hardly anyone knows: the name of the **command** and the name of the **package** may be different. `tsc` belongs to the package `typescript`. So `npx tsc` in a folder without TypeScript doesn't fetch TypeScript, but a package called `tsc`, by somebody else. If the names differ, say it clearly:
+
+```console
+$ npx --package=typescript tsc --version
 ```
 
-If the tool is in `devDependencies`, `npx` gives you project-correct versions for
-free. That's the main reason to prefer it over `npm i -g` for project tooling.
+## 3. On GitHub and in scripts
 
-## 2. Remote execution
+There's nobody to confirm there. Many write `npx -y something`, which means "yes, whatever it is, in the newest version". And then a build runs different code each week, with access to your deployment keys.
 
-```bash
-npx create-vite@latest my-app       # scaffolding
-npx cowsay@1.6.0 "one-off"          # a tool you don't want to keep
-npx --yes some-cli                  # skip the install prompt (CI)
-npx -p typescript -p eslint tsc     # multiple packages into one PATH
-```
-
-- **Pin the version** (`@1.6.0`) whenever the command matters. `npx foo` with no
-  version means "whatever is latest today" — an unpinned dependency you didn't
-  declare.
-- **`--yes`** is required for non-interactive contexts (CI, Docker). Without it,
-  npm asks "Need to install the following packages… Ok to proceed?" and a
-  pipeline will hang or fail.
-- Downloads go to `~/.npm/_npx/<hash>` (verified present after use) and are
-  reused for the same spec, so repeat runs are fast.
-
-## 3. Scaffolding is the killer use case
-
-```bash
-npm create vite@latest app          # = npm init vite@latest = npx create-vite@latest
-npx create-next-app@latest app
-npx degit user/repo my-project
-```
-
-`npm create <x>` is literally sugar for `npx create-<x>`. This is why you almost
-never need to install a scaffolding tool.
-
-## 4. When it should not be used
-
-| Situation | Better |
+| | |
 |---|---|
-| Tool the project needs on every build | **`devDependencies` + `npm run`** |
-| Tool used in CI | `devDependencies` + `npm ci` + `npm run` |
-| Tool you use across many projects | global install (or `npx` each time) |
-| Anything in a Dockerfile | `devDependencies` — no surprise downloads at build time |
+| ❌ `npx -y some-tool` | the newest of today, unchecked |
+| 🟡 `npx -y some-tool@3.2.1` | at least always the same one |
+| ✅ in `devDependencies`, then `npx --no some-tool` | from the lock file. `--no` means: never fetch anything |
 
-Inside a pipeline, an unversioned `npx` is a hidden dependency: it fetches code
-from the internet at run time, at whatever version exists then, with scripts
-enabled. Prefer:
+## In other languages
 
-```json
-"scripts": { "lint": "eslint ." }
+| | Like `npx` |
+|---|---|
+| Python | `uvx ruff check .`, `pipx run` |
+| Go | `go run golang.org/x/tools/cmd/goimports@v0.40.0 .` |
+| C# | `dnx`, or `dotnet tool` |
+| pnpm | `pnpm dlx` |
+
+The same caution applies to all of them.
+
+## Cheat sheet
+
+```
+npx tool                      from node_modules if it's there, else from the internet
+read the name before "y"
+npx --package=typescript tsc  if command and package have different names
+npx --no tool                 never fetch anything. For scripts
+create-something@latest       for starting a new project
 ```
 
-```bash
-npm ci && npm run lint        # pinned, cached, auditable
-```
+---
 
-If you must use `npx` in CI, pin it: `npx --yes eslint@9.12.0 .`
-
-## 5. `npx` vs `npm exec`
-
-```bash
-npx cowsay hi
-npm exec -- cowsay hi
-```
-
-Equivalent. The differences:
-
-- `npx` implies `--` for argument passing in most cases; `npm exec` wants it
-  explicitly.
-- `npm exec --package=foo -- cmd` installs `foo` but runs `cmd` — that's how you
-  get a tool onto `PATH` without invoking its bin name.
-- `npx` recognises a few legacy flags that `npm exec` doesn't; behaviour varies by
-  npm version, so don't build scripts on `--no-install`-style flags. If you
-  genuinely need "never download", call the binary directly
-  (`./node_modules/.bin/tool`) or go through an npm script.
-
-## 6. How it relates to `node_modules/.bin`
-
-All three paths lead to the same place:
-
-```bash
-./node_modules/.bin/cowsay "direct"
-npx cowsay "via npx"
-npm run something-that-calls-cowsay
-```
-
-`node_modules/.bin` holds symlinks (shims on Windows) to each package's declared
-`bin` entries. `npx` and `npm run` both prepend it to `PATH`. That is why local
-tools "just work" inside scripts but not in your shell.
-
-```bash
-ls node_modules/.bin          # cowsay, cowthink, tsc, eslint, …
-node_modules/.bin/cowsay hi   # works without npx or a script
-```
-
-## 7. Practical examples
-
-```bash
-# Run a generator once, pinned
-npx --yes create-vite@6.0.0 my-app
-
-# Format a file with a tool you don't want as a dependency
-npx prettier@3.3.3 --write README.md
-
-# Check what a package would install (dry run) — note this one needs the package
-npx --yes npm-check-updates --dryRun
-
-# Inspect a published package's tarball contents
-npx --yes pacote extract vue@3 /tmp/vue-inspect
-
-# Run with a specific Node version (via npx-installed tools like volta/n/wt)
-npx --yes node@20 --version
-```
-
-The last one is a genuinely useful trick: several tools publish themselves with a
-`node` bin, so `npx node@20` gives you a one-off alternate runtime.
-
-## 8. Security notes
-
-`npx` runs code straight from the registry, with your user's permissions. So:
-
-- **`postinstall` scripts execute.** There is no sandbox.
-- **Typosquatting is the real risk**: `npx crоss-env` (with a Cyrillic "о") or
-  `npx lodahs` will happily fetch and run *something*.
-- **Pin versions** for anything repeatable, and read the name before pressing
-  Enter.
-- In CI, prefer `npm ci` + declared `devDependencies`. `npx --yes some-tool` in a
-  build step is a supply-chain hole with a friendly name.
-- If you want to forbid install scripts entirely:
-  `npm ci --ignore-scripts` for installs, and audit what `npx` would fetch.
-
-## 9. Reference
-
-```bash
-npx <bin> [args]                  # local bin first, else download+run
-npx --yes <pkg>@<version>         # non-interactive, pinned
-npx -p <pkg> <other-bin>          # put pkg on PATH, run a different command
-npx -c '<shell command>'          # run a shell string with bins on PATH
-npm exec -- <cmd>                 # the long form
-npm exec --package=foo -- <cmd>   # install a provider, run something else
-
-npm create <x>@latest             # = npx create-<x>@latest
-
-# cache
-~/.npm/_npx/                      # downloaded one-off packages
-```
+[← 07. `package-lock.json`](./07-package-lock-json.md) · [npm index](./README.md) · **Next topic:** [09. Tools for every day](../Foundations/09-essential-dev-tools/) →

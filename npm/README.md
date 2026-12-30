@@ -1,90 +1,62 @@
 # npm (Node Package Manager)
 
-Everything about getting code *into* a Node project: the registry, `package.json`,
-installing, version ranges, scripts, the lockfile, and `npx`.
+> You type `npm install express`. One word. On your computer, 68 packages arrive, written by people you don't know. This topic is about using them without losing sleep.
 
-> Curriculum topic 8. The folder holds the notes directly (this whole folder *is*
-> the topic), rather than nesting a numbered topic folder inside it.
+> **Verification:** everything was run with npm 11.21 and Node.js 26.15. Where npm 12 is different, it says so.
 
-## Contents
+## Notes
 
-1. [What is npm / yarn / pnpm](./01-what-is-npm-yarn-pnpm.md) — the registry, the
-   CLI, and which package manager to pick.
-2. [`npm init` → `package.json`](./02-npm-init-package-json.md) — every field that
-   matters, including `type`, `exports`, `files`, `engines`.
-3. [Installing packages](./03-installing-packages.md) — local vs global, install
-   sources, and the commands you'll use weekly.
-4. [dependencies vs devDependencies](./04-dependencies-vs-devdependencies.md) —
-   plus peer/optional deps and how production installs break.
-5. [Semantic versioning](./05-semantic-versioning.md) — `^`, `~`, and the 0.x
-   trap.
-6. [npm scripts](./06-npm-scripts.md) — `start`, `dev`, lifecycle hooks, passing
-   args.
-7. [`package-lock.json`](./07-package-lock-json.md) — why it matters and how
-   `npm ci` differs.
-8. [`npx`](./08-npx.md) — running binaries without a global install.
+| # | Note | The thing courses forget |
+|---|---|---|
+| 1 | [What is npm / yarn / pnpm?](./01-what-is-npm-yarn-pnpm.md) | how to judge a package before you trust it |
+| 2 | [`package.json`](./02-npm-init-package-json.md) | which lines matter, and which don't |
+| 3 | [Installing packages](./03-installing-packages.md) | installing can run somebody else's code |
+| 4 | [dependencies or devDependencies?](./04-dependencies-vs-devdependencies.md) | works here, `Cannot find package` on the server |
+| 5 | [Version numbers: `^` and `~`](./05-semantic-versioning.md) | `^0.2.3` isn't `^1.2.3` |
+| 6 | [Scripts](./06-npm-scripts.md) | `npm start` in Docker may cut off your visitors |
+| 7 | [`package-lock.json`](./07-package-lock-json.md) | why your colleague has a different program |
+| 8 | [`npx`](./08-npx.md) | a typing mistake can be expensive |
 
-## The mental model
+**New to this?** Read 1 to 4 and 7. The rest when you need it.
 
-```
-package.json     "what I want"        human-edited, loose version RANGES
-package-lock.json "what I got"        machine-generated, EXACT versions + hashes
-node_modules/    "the actual files"   disposable, never committed
+## Three files, three jobs
+
+```mermaid
+flowchart LR
+  a["package.json<br/>what I want"] -->|"npm install"| b["package-lock.json<br/>what I got, exactly"] -->|"npm ci"| c["node_modules/<br/>the files"]
 ```
 
-Three files, three audiences:
+| | Who writes it? | Into Git? |
+|---|---|---|
+| `package.json` | you | yes |
+| `package-lock.json` | npm | **yes** |
+| `node_modules/` | npm | **no**. It can always be made again |
 
-| File | Commit it? | Edited by | Contains |
-|---|---|---|---|
-| `package.json` | ✅ | you | deps as **ranges** (`^1.2.3`), scripts, metadata |
-| `package-lock.json` | ✅ (apps) | npm | every transitive dep at an **exact** version + integrity hash |
-| `node_modules/` | ❌ | npm | the unpacked packages |
+## The commands for every day
 
-The single most useful habit: **`package.json` says "any 1.x", the lockfile says
-"exactly 1.4.2, sha512-…".** That's how two developers and CI end up with
-identical trees.
-
-## The commands worth memorising
-
-```bash
-npm init -y                     # create package.json
-npm install                     # install everything from package.json (+ lock)
-npm ci                          # clean, exact, reproducible install (CI)
-npm install express             # add a runtime dependency
-npm install -D vitest           # add a dev dependency
-npm uninstall express           # remove it
-npm ls                          # what's installed (top level)
-npm outdated                    # what's behind
-npm update                      # bump within the allowed ranges
-npm run build                   # run a script
-npm run                         # list available scripts
-npx some-cli                    # run a binary without installing globally
+```console
+$ npm init -y                    # a new project
+$ npm install express            # I need this
+$ npm install --save-dev eslint  # only I need this, not the server
+$ npm ci                         # exactly what's in the lock file. For servers and GitHub
+$ npm run dev                    # start a script
+$ npm outdated                   # what's new?
+$ npm audit                      # are there known holes?
 ```
 
-## The five things that cause the most pain
+## The same thing in other languages
 
-1. **`node_modules` in git.** It's regenerable, huge, and platform-specific. Commit the lockfile instead.
-2. **No lockfile in CI.** `npm install` in CI resolves ranges fresh, so the build isn't reproducible. Use `npm ci`.
-3. **Runtime deps in `devDependencies`.** `npm ci --omit=dev` in production then fails at startup with `MODULE_NOT_FOUND`.
-4. **`^` on a 0.x package.** `^0.2.3` allows only `0.2.x` — not `0.3.0`. See [semver](./05-semantic-versioning.md).
-5. **`sudo npm install -g`.** It breaks file ownership and hides the real problem. Use a version manager, or `npx`.
+| | Node.js | Python | Go | Java | C# |
+|---|---|---|---|---|---|
+| Tool | npm, pnpm | uv, pip | `go` | Maven, Gradle | `dotnet` |
+| What I want | `package.json` | `pyproject.toml` | `go.mod` | `pom.xml` | `.csproj` |
+| What I got, exactly | `package-lock.json` | `uv.lock` | `go.sum` | (nothing by default) | `packages.lock.json`, if you switch it on |
+| Install exactly that | `npm ci` | `uv sync --locked` | `go build` | | `dotnet restore --locked-mode` |
+| Known holes | `npm audit` | `pip-audit` | `govulncheck ./...` | OWASP Dependency-Check | `dotnet list package --vulnerable` |
+| Where from | npmjs.com | pypi.org | straight from Git, through a proxy | Maven Central | nuget.org |
 
-## Glossary, quickly
+The commands are different, and the ideas are all the same: a wish list, an exact list, and a folder that you can throw away.
 
-| Term | Meaning |
-|---|---|
-| **registry** | the server holding packages (default `https://registry.npmjs.org`) |
-| **package** | a folder with a `package.json`, published as a tarball |
-| **module** | any file you can `require`/`import` — not necessarily a package |
-| **dependency** | a package your code needs at runtime |
-| **devDependency** | a package needed only to build/test |
-| **transitive dependency** | a dependency of a dependency |
-| **lockfile** | the exact resolved tree |
-| **dist-tag** | a named pointer like `latest`, `next`, `beta` |
-| **semver** | the version scheme (`major.minor.patch`) |
-| **workspace** | a local package inside a monorepo |
+---
 
-## Environment used
-
-`npm 10.9.8` / `Node v22.22.3`. Quoted command output is real, including the
-`npm ci` failure when `package.json` is ahead of the lockfile.
+[← 07. Built-in Node modules](../Foundations/07-builtin-node-modules/) · [Start page](../README.md) · **Next:** [01. What is npm?](./01-what-is-npm-yarn-pnpm.md) →

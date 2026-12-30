@@ -1,211 +1,96 @@
 # Semantic Versioning (`^`, `~`)
 
-A version is `MAJOR.MINOR.PATCH`, and **semver is a promise about compatibility**:
+> Yesterday it worked. Today it doesn't. You haven't changed anything. But somebody else has.
+
+> **Verification:** the table was calculated with npm's own `semver` package.
+
+## 1. What the three numbers promise
 
 ```
-1.4.2
-│ │ └─ PATCH: bug fix, no API change        → safe to auto-upgrade
-│ └─── MINOR: new features, backwards compatible → safe to auto-upgrade
-└───── MAJOR: breaking change                → you must read the changelog
+  5 . 3 . 0
+  │   │   └─ patch: a mistake was repaired
+  │   └───── minor: something new, the old things still work
+  └───────── major: something works differently. Careful!
 ```
 
-Prereleases add a suffix: `2.0.0-beta.1`, `1.4.0-rc.2`. Build metadata
-(`1.4.2+build.7`) is ignored for comparison.
+It's called **semantic versioning**, and it's a **promise**, not a law of nature. The person behind it decides what "still works" means. Sometimes they're wrong. That's why you need tests and a [lock file](./07-package-lock-json.md), and not only trust.
 
-The promise only works if maintainers keep it — which is why a lockfile plus tests
-is what actually protects you.
+## 2. `^` and `~`
 
-## 2. Ranges, and what they allow
+`npm install express` writes `"express": "^5.3.0"`. The little hat means: "newer is fine, as long as the first number stays."
 
-This is the table to memorise. Every row was verified with npm's own `semver`
-implementation:
+| In `package.json` | Allows | Of these: 0.2.3, 0.2.9, 0.3.0, 1.2.3, 1.2.9, 1.9.0, 2.0.0 |
+|---|---|---|
+| `1.2.3` | only this | 1.2.3 |
+| **`^1.2.3`** | the same major | 1.2.3, 1.2.9, 1.9.0 |
+| `~1.2.3` | the same minor | 1.2.3, 1.2.9 |
+| **`^0.2.3`** | ⚠️ only patches | 0.2.3, 0.2.9 |
+| `^0.0.3` | only this | |
+| `>=1.2.3` | everything newer | 1.2.3, 1.2.9, 1.9.0, **2.0.0** |
+| `*` | everything | all |
 
-| Range | Equivalent | `1.2.3` | `1.2.9` | `1.3.0` | `2.0.0` |
-|---|---|---|---|---|---|
-| `1.2.3` | exactly `1.2.3` | ✅ | ❌ | ❌ | ❌ |
-| `^1.2.3` | `>=1.2.3 <2.0.0` | ✅ | ✅ | ✅ | ❌ |
-| `~1.2.3` | `>=1.2.3 <1.3.0` | ✅ | ✅ | ❌ | ❌ |
-| `1.2.x` | `>=1.2.0 <1.3.0` | ✅ | ✅ | ❌ | ❌ |
-| `1.x` | `>=1.0.0 <2.0.0` | ✅ | ✅ | ✅ | ❌ |
-| `*` | anything | ✅ | ✅ | ✅ | ✅ |
-| `>=1.2.0 <2.0.0` | explicit range | ✅ | ✅ | ✅ | ❌ |
+The bold line in the middle surprises people. **Before 1.0, everything is still moving**, and each minor version may break something. So `^` is careful there. For you it means: a package with `0.` in front needs a closer look at each update.
 
-```js
-semver.validRange('^1.2.3')   // '>=1.2.3 <2.0.0-0'
-semver.validRange('~1.2.3')   // '>=1.2.3 <1.3.0-0'
+`>=` and `*` are nearly always a mistake. One day, a new major version comes, and is taken without asking.
+
+Versions with something added (`2.0.0-beta.1`) are only taken if you ask for them. And `1.10.0` is newer than `1.9.0`: these are three numbers, not a decimal.
+
+## 3. "But I have a lock file"
+
+Then `^` changes nothing by itself. It only counts in two cases:
+
+```mermaid
+flowchart LR
+  p["^5.2.0<br/>in package.json"] --> l{{"is there a<br/>lock file?"}}
+  l -->|"yes, with 5.2.1"| a["5.2.1, always"]
+  l -->|"no"| b["the newest 5.x<br/>of today"]
+  u["npm update"] --> b
+  class a good
+  class b bad
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
 ```
 
-Mnemonic: **caret = "same major", tilde = "same minor".**
+So `package.json` says what's **allowed**, and the lock file what's **true**.
 
-```json
-"lodash":  "^4.17.21"    // any 4.x  ≥ 4.17.21      ← default npm behaviour
-"express": "~4.18.2"     // any 4.18.x ≥ 4.18.2
-"pg":      "8.13.0"      // exactly 8.13.0           (--save-exact)
-"react":   "^18 || ^19"  // OR ranges
-"node":    ">=20"        // open-ended
-```
+## 4. A new major version
 
-## 3. The 0.x trap
+Major doesn't mean "dangerous", but "please read". This is how I'd do it:
 
-**Before 1.0.0, semver says anything can break.** npm's caret implements that
-literally, which surprises almost everyone:
+1. Read the changelog, or the "migration guide". Search for "breaking".
+2. **One** package at a time, in its own branch.
+3. `npm install the-package@6`, then run your tests.
+4. For anything large, go live with it alone, and not together with ten other changes. If something breaks, you know what it was.
 
-```
-^0.2.3   →  >=0.2.3 <0.3.0        (verified)
-^0.0.3   →  >=0.0.3 <0.0.4        (verified — effectively pinned!)
-```
+And don't wait too long. From 4 to 5 is an afternoon. From 2 to 5 is a project.
 
-| Range | Allows |
+## 5. Your own API has versions, too
+
+The idea is the same: whoever uses your API relies on it. A new field in the answer is "minor". A field that's gone, or has a new meaning, is "major". For an API, you usually solve this with `/v1/` and `/v2/`, and keep both alive for a while. [Topic 12](../Express/12-restful-api-design/) is about it.
+
+## In your language
+
+| | How does it choose? |
 |---|---|
-| `^1.2.3` | `1.x.x` — minor + patch upgrades |
-| `^0.2.3` | `0.2.x` — **patch only** |
-| `^0.0.3` | `0.0.3` — **nothing** |
+| npm, pnpm, uv, Cargo | the **newest** that's allowed, then the lock file |
+| Go | the **oldest** that's good enough for everybody. New versions only come if you ask for them |
+| Maven | exactly what's written there. If two want different ones, the nearest wins |
+| NuGet | the lowest that fits |
 
-So on a `0.x` package, `^` gives you almost no upgrade room, and `~` is nearly
-identical. If you want minor bumps on a 0.x package, be explicit:
+In Go, a new major version even gets a new name (`…/v2`). So both can be in the same program at once.
 
-```json
-"lib": ">=0.2.3 <0.4.0"
-```
-
-The flip side: while maintainers are on 0.x, **assume every minor bump can
-break**. Read the changelog.
-
-## 4. Prereleases are opt-in
+## Cheat sheet
 
 ```
-1.3.0-beta  satisfies  ^1.2.3   →  false
-1.3.0-beta  satisfies  ^1.2.3   →  true   (with includePrerelease)
+major.minor.patch        breaks . new . repaired
+^1.2.3                   up to 2.0.0, without it
+~1.2.3                   up to 1.3.0, without it
+^0.2.3                   only 0.2.x. Before 1.0, minor may break things
+no * and no >=
+package.json allows      the lock file decides
+major: one at a time, read, test
 ```
 
-A prerelease version is **not** matched by a normal range, even if it's
-numerically inside it. You must ask for it:
+---
 
-```json
-"next": "2.0.0-rc.1"
-"next": "^2.0.0-rc.1"        // allows 2.0.0-rc.2 and the final 2.0.0
-```
-
-That second form is the useful one: it lets the candidate series upgrade while
-still excluding other majors.
-
-## 5. dist-tags are not versions
-
-```bash
-npm install react@latest     # a dist-tag
-npm install react@next       # another dist-tag
-npm view react dist-tags
-```
-
-`latest` is a **label pointing at a version**, not a range. Verified:
-
-```
-semver.satisfies('2.0.0', 'latest')   →  false
-```
-
-So `"react": "latest"` in `package.json` is legal-but-awful: it bypasses semver
-entirely, and the lockfile is the only thing keeping it stable. Write a real
-range, or pin exactly.
-
-Publishing side:
-
-```bash
-npm version prerelease --preid=beta
-npm publish --tag beta            # does NOT move `latest`
-npm dist-tag ls my-pkg
-npm dist-tag add my-pkg@1.4.0 latest
-```
-
-`npm publish` without `--tag` moves `latest` — the classic way to accidentally
-release an RC to everyone.
-
-## 6. Range vs lockfile — the part that actually decides
-
-Two different questions:
-
-```
-package.json   "express": "^4.18.2"     what I'm willing to accept
-package-lock.json  "version": "4.21.1"  what was actually resolved
-```
-
-Consequences:
-
-- **A fresh `npm install` respects the lockfile**, so `^` doesn't cause surprise
-  upgrades in a repo with a committed lock.
-- **Deleting the lockfile = re-resolving every range** → the tree can jump
-  arbitrarily far within those ranges.
-- **`npm ci` refuses to resolve.** It installs the lock exactly and errors if
-  `package.json` and the lock disagree.
-- **`npm update`** moves everything to the highest version allowed by the ranges
-  and rewrites the lock.
-
-To upgrade deliberately:
-
-```bash
-npm outdated                    # current / wanted / latest
-npm update express              # within the range
-npm install express@latest      # beyond the range — edits package.json
-npm install express@4.21.1 --save-exact
-```
-
-`npm outdated` output is the important bit: **"wanted"** is what your range
-allows, **"latest"** is what exists. A big gap between them means your range is
-stale by choice.
-
-## 7. Choosing a policy
-
-| Context | Recommendation |
-|---|---|
-| Application, most deps | `^` (npm default) + committed lockfile |
-| Application, critical deps (db driver, auth, framework) | `~` or exact, deliberate upgrades |
-| Library | `^` for deps; **wide** ranges for peers (`>=18`) |
-| Anything with a `0.x` version | read the changelog every bump; ranges buy little |
-| CI / Docker | `npm ci` — exact, from the lock |
-
-`save-exact` for teams that want zero drift:
-
-```ini
-# .npmrc
-save-exact=true
-```
-
-The trade-off is real: you get total reproducibility, and you also get no security
-patches until someone bumps versions manually. Committed lockfiles + `npm audit`
-usually give you the same safety with less churn.
-
-## 8. Bumping your own version
-
-```bash
-npm version patch                    # 1.4.2 → 1.4.3
-npm version minor                    # 1.4.2 → 1.5.0
-npm version major                    # 1.4.2 → 2.0.0
-npm version prerelease --preid=beta  # 1.4.2 → 1.4.3-beta.0
-npm version 1.4.2 --no-git-tag-version
-```
-
-By default these also create a git commit and tag `v1.4.2` (in a git repo). Tags
-are what let you later say "the code at 1.4.2 was exactly this".
-
-In CI, set `git-tag-version=false` or use `--no-git-tag-version` — otherwise the
-release job fails on a detached HEAD.
-
-## 9. Cheat sheet
-
-```
-MAJOR.MINOR.PATCH
-
-^1.2.3  → >=1.2.3 <2.0.0      same major
-~1.2.3  → >=1.2.3 <1.3.0      same minor
-1.2.x   → >=1.2.0 <1.3.0
-1.x     → >=1.0.0 <2.0.0
-1.2.3   → exactly that
-
-^0.2.3  → >=0.2.3 <0.3.0      patch only!
-^0.0.3  → exactly 0.0.3
-
-prereleases are excluded unless the range mentions one
-latest/next are dist-tags, not ranges
-
-npm outdated / npm update / npm install pkg@latest
-npm version patch|minor|major
-```
+[← 04. dependencies or devDependencies?](./04-dependencies-vs-devdependencies.md) · [npm index](./README.md) · **Next:** [06. Scripts](./06-npm-scripts.md) →
