@@ -55,9 +55,12 @@ several job libraries (River for Go, pg-boss for Node, Solid Queue for Rails) ar
 
 Two transfers happen at once, in opposite directions:
 
-```
-Transfer 1 to 2:   locks account 1 … now wants account 2
-Transfer 2 to 1:   locks account 2 … now wants account 1
+```mermaid
+flowchart TD
+  t1["Transfer 1 → 2"] -.->|"waits for"| a2[("account 2")]
+  a2 -->|"locked by"| t2["Transfer 2 → 1"]
+  t2 -.->|"waits for"| a1[("account 1")]
+  a1 -->|"locked by"| t1
 ```
 
 Neither can ever finish. PostgreSQL notices after about a second and ends one of them. You can't
@@ -97,11 +100,16 @@ reader, after the report ends: ok
 
 The ordinary read was blocked. Why?
 
-```
-report      SELECT …            holds a weak lock on the table
-ALTER       wants the strongest lock     → waits for the report
-user        SELECT …            → waits behind the ALTER
-every other user                → waits too
+```mermaid
+flowchart TD
+  others["every other user<br/>waits too"] -->|"behind"| user["a user: SELECT<br/>waits"]
+  user -->|"behind"| alter["ALTER TABLE: waits<br/>wants the whole table"]
+  alter -->|"behind"| report["the report: slow SELECT<br/>holds a weak lock"]
+  report --> table[("accounts")]
+  class alter,user,others bad
+  class report good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
 ```
 
 `ALTER TABLE` needs the table to itself, so it queues behind the report. New readers can't jump

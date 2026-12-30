@@ -25,16 +25,21 @@ token proves that someone gave *some* app permission, not that they're logging i
 
 ## What happens when you click
 
-```
- 1. Your site sends the browser to Google
-      …/auth?client_id=…&redirect_uri=…&scope=openid email&state=…&code_challenge=…
- 2. Ada logs in at Google and agrees            (your site never sees her password)
- 3. Google sends the browser back
-      https://yoursite.com/callback?code=abc&state=…
- 4. Your SERVER swaps the code for tokens       (server to server, the browser isn't involved)
-      POST /token   code=abc, client_secret=…, code_verifier=…
- 5. Google returns an ID token: a JWT about Ada
- 6. You check it, find or create Ada's account, and start YOUR OWN session
+```mermaid
+sequenceDiagram
+  participant B as Ada's browser
+  participant S as Your server
+  participant G as Google
+  S-->>B: 1. go to Google<br/>client_id, state, code_challenge
+  B->>G: 2. Ada logs in and agrees
+  Note over B,G: your site never sees her password
+  G-->>B: 3. go back to /callback, with code=abc and state
+  B->>S: code=abc and state
+  S->>G: 4. swap the code<br/>client_secret, code_verifier
+  Note over S,G: the browser isn't involved
+  G-->>S: 5. an ID token, a JWT about Ada
+  Note over S: 6. check it, find or<br/>create her account
+  S-->>B: your OWN session
 ```
 
 **Why the extra step with the code?** Because whatever is in the browser's address bar ends up in

@@ -11,6 +11,18 @@ Behind your firewall there are things the internet can't reach: databases, admin
 Your server **can** reach them. If a user can choose where it connects, they can use it to reach them too.
 This is **server-side request forgery**, or SSRF.
 
+```mermaid
+sequenceDiagram
+  participant A as Attacker
+  participant S as Your server
+  participant I as Internal address
+  A-xI: directly? blocked by the firewall
+  A->>S: preview this link, please:<br/>http://169.254.169.254/…
+  S->>I: allowed: it comes<br/>from inside
+  I-->>S: the cloud keys
+  S-->>A: here's your preview
+```
+
 Features that often have this hole:
 
 - link previews and "import from URL"

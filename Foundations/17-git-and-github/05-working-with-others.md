@@ -53,6 +53,25 @@ This is why tests should run on the merged result, not only on each branch.
 
 Both bring two lines of work together. They leave a different history.
 
+`A` and `B` are on `main`, and `X` is your work. The green commit is the new one:
+
+```mermaid
+flowchart LR
+  subgraph merge["Merge: both lines stay, and a new commit joins them"]
+    direction LR
+    a1((A)) --> b1((B)) --> m1((M))
+    a1 --> x1((X)) --> m1
+  end
+  subgraph rebase["Rebase: your commit is made again, on top"]
+    direction LR
+    a2((A)) --> b2((B)) --> x2(("X′"))
+  end
+  merge ~~~ rebase
+  class m1,x2 good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
 **Merge** keeps what happened and adds a commit that joins the two:
 
 ```console

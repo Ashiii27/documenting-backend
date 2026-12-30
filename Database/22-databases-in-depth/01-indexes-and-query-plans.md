@@ -15,6 +15,22 @@ reading all 600 pages. With it, you look up the word, get three page numbers, an
 A database index is the same: a sorted copy of one or more columns, each entry pointing to its row.
 Because it's sorted, finding a value among millions takes only a few steps.
 
+Looking for customer 42, simplified. Each step rules out most of what's left:
+
+```mermaid
+flowchart TD
+  root["start here: which range is 42 in?"] --> l["1 – 9,999"]
+  root --> r["10,000 – 50,000"]
+  l --> l1["1 – 99"]
+  l --> l2["100 – 9,999"]
+  l1 --> leaf["42 → its rows are at these places in the table"]
+  l1 --> other["43, 44, 45 …"]
+  leaf --> rows["fetch only those rows"]
+  class root,l,l1,leaf,rows good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
 ## Reading a query plan
 
 Put `EXPLAIN ANALYZE` in front of a query. PostgreSQL runs it and tells you what it did:

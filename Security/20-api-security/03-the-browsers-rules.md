@@ -35,6 +35,20 @@ permission with an `OPTIONS` request, called a **preflight**. If your login chec
 everything fails. **Put CORS handling before authentication.** `Access-Control-Max-Age: 600` lets the browser remember
 the answer.
 
+```mermaid
+sequenceDiagram
+  participant P as Page on shop.com
+  participant B as Browser
+  participant A as api.shop.com
+  P->>B: DELETE /cart/7, please
+  B->>A: OPTIONS: may I send DELETE?
+  A-->>B: yes (Access-Control-Allow-…)
+  B->>A: DELETE /cart/7
+  A-->>B: 204, and shop.com may read this
+  B-->>P: 204
+  Note over P,A: without the "yes", the DELETE is never sent
+```
+
 ### Dangerous settings
 
 ```js

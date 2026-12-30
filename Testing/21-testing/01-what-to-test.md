@@ -32,6 +32,16 @@ backends, a simple rule works:
   together, so test the joints.
 - **A few end-to-end tests** for the journeys that pay the bills: sign up, log in, pay.
 
+```mermaid
+flowchart TD
+  q1{{"Is it real logic?<br/>prices, dates, permissions"}} -->|"yes"| unit["unit test"]
+  q1 -->|"no"| q2{{"Does it touch your<br/>database or routes?"}}
+  q2 -->|"yes"| api["API test with a real database"]
+  q2 -->|"no"| q3{{"Does it cost money<br/>if this journey breaks?"}}
+  q3 -->|"yes"| e2e["end-to-end test"]
+  q3 -->|"no"| none["perhaps no test at all"]
+```
+
 ## Where bugs hide
 
 Try these on every function and every route:

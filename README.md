@@ -17,6 +17,22 @@ exactly once, saves the order, and sends a receipt. If the network drops halfway
 through, it still has to get the right answer. That program is the backend, and
 this repo teaches you to build it.
 
+```mermaid
+sequenceDiagram
+  actor You as You, in the app
+  participant Backend
+  participant DB as Database
+  participant Bank as Payments
+  You->>Backend: tap "Pay"
+  Note over Backend: who is this? may they?
+  Backend->>DB: in stock? keep one aside
+  Backend->>Bank: charge the card, exactly once
+  Bank-->>Backend: paid
+  Backend->>DB: save the order
+  Backend-->>You: thank you!
+  Note over Backend: later: send the receipt
+```
+
 ## How to use this repo
 
 1. **Follow the roadmap in order** if you're new. Later topics rely on earlier ones.

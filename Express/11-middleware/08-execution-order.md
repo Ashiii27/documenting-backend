@@ -34,6 +34,21 @@ app.use(step('6-after-router'));
 app.use((req, res) => res.status(404).json({ trail: req.trail, note: '404' }));
 ```
 
+Two requests to the same address, with different methods, take different ways out:
+
+```mermaid
+flowchart TD
+  get["GET /api/users/7"] --> s1
+  post["POST /api/users/7"] --> s1
+  s1["1-app-global<br/>2-prefix<br/>3-mounted-at-api<br/>4-router-use"] --> q{{"a route for this<br/>method and path?"}}
+  q -->|"GET: yes"| s5["5-route-mw"] --> ok["200, and the chain stops here"]
+  q -->|"POST: no, keep going"| s6["6-after-router"] --> nf["404"]
+  class ok good
+  class nf bad
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
 Verified results — the `trail` array is the execution order:
 
 | Request | Which middleware ran | Responded with |

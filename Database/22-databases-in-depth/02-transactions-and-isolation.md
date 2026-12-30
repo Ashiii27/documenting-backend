@@ -20,11 +20,19 @@ level**, and the default is weaker than most people think.
 Ada and Alan share an account holding 100. At the same moment, one spends 30 and the other
 spends 50. There should be 20 left.
 
-```
-Ada    BEGIN;  SELECT balance  → 100
-Alan   BEGIN;  SELECT balance  → 100
-Ada    UPDATE … SET balance = 70;  COMMIT;
-Alan   UPDATE … SET balance = 50;  COMMIT;
+```mermaid
+sequenceDiagram
+  participant Ada
+  participant DB as Database
+  participant Alan
+  Ada->>DB: BEGIN, SELECT balance
+  DB-->>Ada: 100
+  Alan->>DB: BEGIN, SELECT balance
+  DB-->>Alan: 100
+  Ada->>DB: SET balance = 70, COMMIT
+  Note over DB: 70
+  Alan->>DB: SET balance = 50, COMMIT
+  Note over DB: 50, and Ada's purchase is gone
 ```
 
 ```

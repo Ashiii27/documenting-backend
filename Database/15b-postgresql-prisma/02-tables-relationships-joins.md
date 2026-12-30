@@ -52,6 +52,34 @@ CREATE TABLE post_tags (
 The composite primary key is what makes "this tag is already on this post" a
 database-level guarantee.
 
+All four tables together. A line that splits into three at one end means "many":
+
+```mermaid
+erDiagram
+  users ||--o{ posts : "writes"
+  posts ||--o{ post_tags : "has"
+  tags ||--o{ post_tags : "is used in"
+  users {
+    int id PK
+    text name
+    text email UK
+  }
+  posts {
+    int id PK
+    int user_id FK
+    text title
+    int views
+  }
+  post_tags {
+    int post_id PK, FK
+    int tag_id PK, FK
+  }
+  tags {
+    int id PK
+    text label UK
+  }
+```
+
 ## Constraint errors you will actually see
 
 These are the four you will hit in the first week, verbatim:

@@ -45,6 +45,23 @@ Mallory reads Ada's note                     404 "no such note"
 confirm that a certain document is real. A 404 gives nothing away. Use 403 when the person already
 knows the thing exists, such as a team member without edit rights.
 
+All the answers in one picture:
+
+```mermaid
+flowchart TD
+  r["a request for /invoices/1042"] --> a{{"who are you?"}}
+  a -->|"don't know"| u["401"]
+  a -->|"Ada"| o{{"does it exist, and<br/>may she know about it?"}}
+  o -->|"no"| n["404"]
+  o -->|"yes"| p{{"may she do this with it?"}}
+  p -->|"no"| f["403"]
+  p -->|"yes"| y["200"]
+  class y good
+  class u,n,f bad
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
 ### Check every way in
 
 People protect `GET /invoices/:id` and forget the rest:

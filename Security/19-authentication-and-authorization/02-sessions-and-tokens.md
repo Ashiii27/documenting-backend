@@ -22,6 +22,28 @@ check that it's genuine without calling anyone.
 app sends       Bearer eyJhbGci…     →  server checks the signature  →  "it says Ada"
 ```
 
+Side by side. Whoever isn't asked also can't say "she has logged out":
+
+```mermaid
+sequenceDiagram
+  participant B as Browser or app
+  participant S as Server
+  participant DB as Session store
+  rect rgba(128, 128, 128, 0.15)
+    Note over B,DB: Session: ask the store every time
+    B->>S: session=9f8e7d…
+    S->>DB: who is 9f8e7d?
+    DB-->>S: Ada
+    S-->>B: here you are
+  end
+  rect rgba(128, 128, 128, 0.15)
+    Note over B,DB: Token: nobody is asked
+    B->>S: Bearer eyJhbGci…
+    S->>S: is the signature right? has it expired?
+    S-->>B: here you are
+  end
+```
+
 | | Session | Signed token (JWT) |
 |---|---|---|
 | Where the facts live | on the server | inside the token |

@@ -14,9 +14,12 @@ request would waste most of your time.
 
 So the app opens a few connections once and shares them:
 
-```
-20 requests ──► pool of 5 connections ──► PostgreSQL
-                 borrow, use, give back
+```mermaid
+flowchart LR
+  w["15 requests<br/>waiting"] -.-> r
+  r["5 requests<br/>being served"] -->|"borrow"| p["pool<br/>5 connections"]
+  p -->|"give back"| r
+  p <--> db[("PostgreSQL")]
 ```
 
 If all five are in use, the next request waits. That's the design working. It becomes a problem

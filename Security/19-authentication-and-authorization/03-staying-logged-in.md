@@ -36,6 +36,22 @@ the thief uses the old one                   401 "log in again"
 Ada's new one has been cancelled too         401 "log in again"
 ```
 
+```mermaid
+sequenceDiagram
+  participant T as Thief
+  participant S as Server
+  participant Ada
+  Note over T,Ada: the thief has copied token 1
+  Ada->>S: refresh with token 1
+  S-->>Ada: token 2 (token 1 is used up)
+  T->>S: refresh with token 1
+  Note over S: used twice!<br/>cancel the whole family
+  S-->>T: 401 log in again
+  Ada->>S: refresh with token 2
+  S-->>Ada: 401 log in again
+  Note over Ada: knows the password, and gets back in
+```
+
 Why punish Ada? Because the server has just seen one token used twice, so two people have it. It can't
 tell which one is the thief. If the thief had been quicker, Ada would be the one holding the "old"
 token. So it cancels the whole **family**, meaning every token that came from that login, and makes

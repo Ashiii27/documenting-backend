@@ -18,6 +18,29 @@ added later. Follow the stages on this page and ignore gaps in the numbering.
 | Able to build a CRUD API already | Stage 4, then everything after it |
 | Preparing for interviews | Stages 6 and 9, then Stage 10 |
 
+The whole course on one page:
+
+```mermaid
+flowchart TD
+  subgraph build["Build something that works"]
+    direction LR
+    s1["1 · The internet"] --> s2["2 · One language"] --> s3["3 · An API"] --> s4["4 · A database"]
+  end
+  subgraph solid["Make it safe and strong"]
+    direction LR
+    s5["5 · Security and tests"] --> s6["6 · Fast and reliable"]
+  end
+  subgraph run["Go further, and run it"]
+    direction LR
+    s7["7 · Beyond REST"] --> s8["8 · Ship it and watch it"]
+  end
+  subgraph prove["Think big, and show it"]
+    direction LR
+    s9["9 · Whole systems"] --> s10["10 · Projects and the job"]
+  end
+  build --> solid --> run --> prove
+```
+
 ## Stage 1: How computers talk to each other
 
 You can't debug a request if you don't know what one is.

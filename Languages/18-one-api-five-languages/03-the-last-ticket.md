@@ -14,13 +14,21 @@ if (stock > 0) {
 
 Read it as one person and it's right. Now picture two people arriving together:
 
-```
-Ada    stock is 1, go ahead
-Alan                              stock is 1, go ahead
-Ada    save the order
-Alan                              save the order
-Ada    stock = 0
-Alan                              stock = -1     ← sold twice
+```mermaid
+sequenceDiagram
+  participant Ada
+  participant S as stock
+  participant Alan
+  Note over S: 1
+  Ada->>S: is there one left?
+  S-->>Ada: yes
+  Alan->>S: is there one left?
+  S-->>Alan: yes
+  Note over Ada,Alan: both save their order
+  Ada->>S: take one
+  Note over S: 0
+  Alan->>S: take one
+  Note over S: -1, sold twice
 ```
 
 This is called a **race condition**, and this kind is known as **check-then-act**: the

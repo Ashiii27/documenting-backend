@@ -5,6 +5,26 @@
 
 Take `https://api.example.com:443/users/42?tab=posts#top`
 
+Here is the whole trip. The numbers match the steps below.
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant D as DNS
+  participant S as Server
+  Note over B: 0. split the URL into parts<br/>1. already in the cache?
+  B->>D: 2. where is api.example.com?
+  D-->>B: 203.0.113.10
+  B->>S: 3. TCP: can we talk?
+  S-->>B: yes
+  B->>S: 4. TLS: prove who you are
+  S-->>B: certificate, then everything is encrypted
+  B->>S: 5. GET /users/42?tab=posts
+  Note over S: 6. proxy, app, database
+  S-->>B: 7. 200 OK and the data
+  Note over B: 8. read it and draw the page
+```
+
 ## Step 0 — Parse the URL
 
 A URL is a structured string, not a location on a disk.
