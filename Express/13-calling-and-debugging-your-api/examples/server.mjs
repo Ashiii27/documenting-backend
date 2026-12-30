@@ -38,7 +38,7 @@ const routes = {
 
 http
   .createServer((req, res) => {
-    const { pathname } = new URL(req.url, 'http://localhost');
+    const pathname = URL.parse(req.url, 'http://localhost')?.pathname ?? '';     // new URL() would throw on nonsense
     const route = routes[pathname];
     if (route) route(req, res);
     else json(res, 404, { error: 'not found' });

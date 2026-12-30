@@ -144,7 +144,7 @@ async function readJson(req) {
 
 http
   .createServer(async (req, res) => {
-    const { pathname } = new URL(req.url, 'http://localhost');
+    const pathname = URL.parse(req.url, 'http://localhost')?.pathname ?? '';     // new URL() would throw on nonsense
     const id = pathname.match(/^\/notes\/([^/]+)$/)?.[1];
     const route = routes[`${req.method} ${id ? '/notes/:id' : pathname}`];
     let status, body;
