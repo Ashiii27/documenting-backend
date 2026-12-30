@@ -1,0 +1,66 @@
+# Runs on every push to main and every pull request.
+# Explained line by line in Operations/28-docker-cicd-deployment/03-ci.md
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read # the least this needs
+
+concurrency: # a newer push makes the older run pointless
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 scripts/check_docs.py
+
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: node --test
+        working-directory: Testing/21-testing/examples/node
+      - run: node --test
+        working-directory: Operations/28-docker-cicd-deployment/examples
+
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false # nothing to cache: the examples have no dependencies
+      - run: go vet ./... && go test ./...
+        working-directory: Testing/21-testing/examples/go
+      - run: go vet ./... && go build -o "$RUNNER_TEMP/books" .
+        working-directory: Languages/18-one-api-five-languages/go
+      - name: Run the contract test against the Go version
+        run: |
+          PORT=4000 "$RUNNER_TEMP/books" &
+          timeout 30 sh -c 'until curl -sf http://localhost:4000/health; do sleep 0.5; done'
+          python3 contract_test.py http://localhost:4000
+        working-directory: Languages/18-one-api-five-languages
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t example .
+        working-directory: Operations/28-docker-cicd-deployment/examples
+      - name: It must not run as root
+        run: test "$(docker run --rm example whoami)" = node

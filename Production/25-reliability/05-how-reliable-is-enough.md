@@ -102,7 +102,7 @@ Not from hardware or hackers. A deploy, a setting, a migration. So:
 - be able to go back within a minute
 - treat settings with the same care as code
 
-Topic 28 in the [roadmap](../../ROADMAP.md) builds this.
+[Topic 28](../../Operations/28-docker-cicd-deployment/) builds this.
 
 ## Exercise
 

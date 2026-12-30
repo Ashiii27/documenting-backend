@@ -1,0 +1,30 @@
+# Everything your app needs, with one command: docker compose up
+services:
+  api:
+    build: .
+    ports: ["127.0.0.1:3000:3000"]          # only this computer can reach it
+    environment:
+      DATABASE_URL: postgresql://postgres:learn@db:5432/postgres   # "db" is the name below
+      REDIS_URL: redis://cache:6379
+    depends_on:
+      db: { condition: service_healthy }    # wait until it's ready, not just started
+      cache: { condition: service_healthy }
+
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: learn }
+    volumes: ["db-data:/var/lib/postgresql/data"]   # survives "docker compose down"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      retries: 15
+
+  cache:
+    image: redis:8-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 15
+
+volumes:
+  db-data:

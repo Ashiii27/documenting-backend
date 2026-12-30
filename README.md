@@ -118,6 +118,13 @@ note says that too.
     server-sent events, WebSockets, signed webhooks, and files too big for memory.
   - [GraphQL and gRPC](./BeyondREST/27-graphql-and-grpc/) — what each solves, what each
     costs, and how to choose.
+- **[Operations](./Operations/)** — shipping it, and knowing how it's doing.
+  - [Docker, CI/CD and Deployment](./Operations/28-docker-cicd-deployment/) — careful
+    images, deploys that nobody notices, and the pipeline that checks this repository.
+  - [Observability](./Operations/29-observability/) — finding one failed request among
+    millions, with logs, metrics and traces.
+  - [Cloud and Kubernetes](./Operations/30-cloud-and-kubernetes/) — where to run it, what
+    each line of a Kubernetes file is for, networks and rights.
 - **[Languages](./Languages/)** — the same ideas outside JavaScript.
   - [One API, Five Languages](./Languages/18-one-api-five-languages/) — one small API in
     Node.js, Python, Go, Java and C#, checked by one shared test.

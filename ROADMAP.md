@@ -111,9 +111,9 @@ you would choose for a given feature, and what that choice costs you.
 
 | # | Topic | Status |
 |---|---|---|
-| 28 | Docker, CI/CD and deployment | 🚧 |
-| 29 | Observability: logs, metrics, traces | 🚧 |
-| 30 | Cloud and Kubernetes | 🚧 |
+| 28 | [Docker, CI/CD and Deployment](./Operations/28-docker-cicd-deployment/) | ✅ |
+| 29 | [Observability](./Operations/29-observability/): logs, metrics, traces | ✅ |
+| 30 | [Cloud and Kubernetes](./Operations/30-cloud-and-kubernetes/) | ✅ |
 
 **Move on when you can:** deploy with no downtime, roll back, and find the cause of
 a slow request without adding a new `console.log`.
@@ -147,13 +147,13 @@ come after, and where this course answers them.
 | Why did adding a column lock the whole table? | [22](./Database/22-databases-in-depth/05-changing-tables-safely.md) |
 | Two requests update the same row. Who wins? | [22](./Database/22-databases-in-depth/02-transactions-and-isolation.md) |
 | Why does page 5,000 load so much slower than page 1? | [22](./Database/22-databases-in-depth/01-indexes-and-query-plans.md) |
-| What happens to running requests when you deploy? | 28 |
+| What happens to running requests when you deploy? | [28](./Operations/28-docker-cicd-deployment/02-deploying-while-people-use-it.md) |
 | A popular cache key just expired. Why did the database fall over? | [23](./Production/23-caching/04-when-a-popular-key-expires.md) |
 | The job ran twice. Was that a bug? | [24](./Production/24-background-jobs-and-queues/03-the-job-ran-twice.md) |
 | How do you log a user out when the token is still valid? | [19](./Security/19-authentication-and-authorization/03-staying-logged-in.md) |
 | Why is money stored as an integer and not a float? | [22](./Database/22-databases-in-depth/06-column-types-that-bite.md) |
 | Which time zone do you store? | [22](./Database/22-databases-in-depth/06-column-types-that-bite.md) |
-| How do you find one failed request among millions? | 29 |
+| How do you find one failed request among millions? | [29](./Operations/29-observability/01-logs-you-can-search.md) |
 
 ## The one-project path
 

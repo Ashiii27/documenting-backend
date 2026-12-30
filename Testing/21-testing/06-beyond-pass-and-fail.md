@@ -15,7 +15,7 @@ push:
 4. **Slow ones** at night: load, full browser runs, mutation testing.
 
 Protect the main branch, so nothing gets in while tests are red. And agree on one rule: **when main is broken, fixing it comes
-first.** Topic 28 in the [roadmap](../../ROADMAP.md) builds the whole pipeline.
+first.** [Topic 28](../../Operations/28-docker-cicd-deployment/03-ci.md) builds the whole pipeline.
 
 ## Load tests
 
