@@ -1,131 +1,197 @@
 # Client vs Server Model
 
-## The core idea
+> One side asks, the other side answers. Who does which decides who needs an address, who can be trusted, and what you
+> have to worry about.
 
-The distinction is **architectural, not physical**. A *client* is the party that
-**initiates** a request; a *server* is the party that **listens** for requests
-and **responds**. Any process can be both — a proxy is a server to its client and
-a client to its upstream.
+> **Verification:** the five servers below are in [`examples/`](./examples/). Each was started and asked for `/tea`.
 
-```
-┌──────────────┐     "please give me X"      ┌──────────────┐
-│    Client    │ ──────────────────────────▶ │    Server    │
-│ (initiates)  │ ◀────────────────────────── │  (listens)   │
-└──────────────┘     "here is X / an error"  └──────────────┘
-```
+## The idea
 
-Consequences that matter:
+Think of a restaurant. Guests come when they like, and ask for things. The kitchen stays in one place, is open all evening, and
+waits for orders.
 
-- **Servers need a known address.** They bind to a fixed IP + port so clients can
-  find them. Clients usually get an ephemeral port from the OS.
-- **Clients can be behind NAT/firewalls** because outbound connections create
-  state that lets replies back in; servers can't be, without port forwarding.
-- **Servers must be always-on and concurrent**; clients are short-lived and
-  single-user.
-- **Trust is asymmetric.** The client cannot trust input from the network; the
-  server must validate everything (a client is untrusted by definition).
+- A **client** starts the conversation. Your browser, a phone app, `curl`.
+- A **server** waits, listens, and answers.
 
-## Server-side concerns the model implies
-
-| Concern | Why the model forces it |
-|---------|------------------------|
-| Concurrency | Many clients at once → threads, async I/O, or processes |
-| Statelessness | Any server should be able to answer any request → scale horizontally |
-| Sessions | If stateless, state lives in a token/cookie or shared store |
-| Backpressure | Clients can be slower than the server (slow-loris, streaming) |
-| Rate limiting | One client must not consume all capacity |
-| Idempotency | Clients retry — so retrying `POST` must be safe or keyed |
-
-### Stateless vs stateful servers
-
-**Stateless**: the server keeps no memory of you between requests. Everything
-needed is in the request (e.g. a JWT). Trivially horizontally scalable; you can
-add servers behind a load balancer with no coordination. Cost: bigger requests,
-harder to revoke.
-
-**Stateful**: the server remembers (in-memory session map, sticky DB connection).
-Easy to reason about, hard to scale — you need sticky sessions or a shared store,
-and a server restart loses state.
-
-The pragmatic real-world pattern: **stateless app servers + a shared stateful
-store** (Redis/Postgres). That gives you horizontal scale and persistence.
-
-## Variations on the model
-
-### 1. Peer-to-peer (P2P)
-No fixed server role; peers are both client and server. BitTorrent, blockchains.
-Pros: no central cost or bottleneck. Cons: discovery, NAT traversal, no
-authority to appeal to.
-
-### 2. Thin vs thick client
-- **Thin client**: server renders everything (classic PHP/SSR, or a terminal).
-  Easy to secure and update, more server CPU per user, more latency per
-  interaction.
-- **Thick client**: logic shipped to the client (SPA, mobile app). Better
-  interactivity and less server load, but you now have two codebase versions, an
-  API you must version, and you can't trust the client at all.
-
-### 3. Layered servers (the real world)
-
-```
-Client
-  ↓
-CDN edge          (a server to the client, a client to origin)
-  ↓
-Load balancer     (terminates TLS, spreads load)
-  ↓
-Reverse proxy     (Nginx: routing, compression, caching)
-  ↓
-App server        (your code)
-  ↓
-Database / cache / queue   (servers; your app is their client)
-  ↓
-Third-party API            (a server to you; you are its client)
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant S as Server
+  Note over S: waiting…
+  C->>S: may I have the menu?
+  S-->>C: here it is
+  Note over S: waiting…
 ```
 
-**Every arrow is a client→server relationship.** "The server is slow" is
-meaningless until you bisect which arrow is slow.
+**These are roles, not machines.** Your laptop can be both at once. And your backend plays both every day: it's a server for
+the browser, and a client of its database.
 
-### 4. Forward proxy vs reverse proxy
-- **Forward proxy** sits in front of *clients*, on their behalf (corporate
-  egress, VPN, scraping). The *server* may not know the real client.
-- **Reverse proxy** sits in front of *servers*, on their behalf (Nginx,
-  Cloudflare). The *client* may not know the real server.
+## The smallest server there is
 
-## Protocols that bend the model
+Five languages, and in each the same three steps: listen on a port, look at the question, send an answer.
 
-- **WebSockets**: starts as HTTP (client initiates), then upgrades to a
-  **bidirectional** channel where either side can send at any time. The
-  client/server asymmetry of "who speaks first" disappears, but the roles stay.
-- **Server-Sent Events (SSE)**: server pushes a one-way stream to the client over
-  a long-lived HTTP response. Great for live feeds, logging tails.
-- **Long polling**: client asks; server holds the request open until there's
-  news. A hack, still everywhere.
-- **Webhooks**: round-trip inversion — your server becomes a *client* and calls
-  someone else's server. This means your app needs an inbound HTTP endpoint, and
-  you must verify signatures (there is no other trust anchor).
-- **gRPC / message queues**: same model, different framing. With a queue the
-  "server" is a broker and the reply may come minutes later or never (async).
+```js
+// Node.js
+import { createServer } from 'node:http';
+createServer((req, res) => {
+  res.end(`Hello from Node.js! You asked for ${req.url}\n`);
+}).listen(8080);
+```
 
-## Design implications for backend work
+```python
+# Python
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
-1. **Never trust the client.** Validate types, ranges, and *authorisation* on the
-   server. Hiding a button is UX, not security.
-2. **Assume retries.** Networks and clients retry; make non-idempotent endpoints
-   idempotent with a key.
-3. **Set timeouts on every outbound call.** The client→server asymmetry means a
-   hanging dependency hangs you; without timeouts one slow service exhausts your
-   connection pool.
-4. **Fail closed on auth, fail open on non-critical enrichment.** A recommendation
-   service being down shouldn't break login.
-5. **Version your API** once clients you can't redeploy exist (mobile apps are
-   forever).
-6. **Serve the client's real constraints**: mobile clients care about payload
-   size and request count far more than servers do.
+class Hello(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(f"Hello from Python! You asked for {self.path}\n".encode())
 
-## Mental checks
+HTTPServer(("", 8080), Hello).serve_forever()
+```
 
-- *Who initiates?* If you can't answer, you can't reason about firewalls.
-- *Where is the state?* Determines whether you can scale by adding servers.
-- *How many hops?* Each hop is latency + a failure mode + a place headers get
-  rewritten (`X-Forwarded-For`, `Host`, `X-Forwarded-Proto`).
+```go
+// Go
+http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprintf(w, "Hello from Go! You asked for %s\n", r.URL.Path)
+})
+http.ListenAndServe(":8080", nil)
+```
+
+Java and C# are in [`examples/`](./examples/) too. Start one, and be the client from a second terminal:
+
+| Language | Start it |
+|---|---|
+| Node.js | `node hello.mjs` |
+| Python | `python3 hello.py` |
+| Go | `go run hello.go` |
+| Java 25 | `java Hello.java` |
+| C# (.NET 10) | `dotnet run hello.cs` |
+
+```console
+$ curl http://localhost:8080/tea
+Hello from Go! You asked for /tea
+```
+
+Notice what the program does: nothing, until somebody asks. It also doesn't end by itself, as other programs do. That's
+what "server" means. Everything else in this course is about what goes between the question and the answer.
+
+> curl can't tell which language answered. The two sides only share the **messages**. That's why a Python service can
+> talk to a Go one, and why you can replace one without touching the other.
+
+## What follows from the roles
+
+| | Client | Server |
+|---|---|---|
+| Address | anywhere, may change | must be **known**, and stay the same |
+| Running | when somebody needs it | always |
+| How many at once | one person | thousands |
+| Firewall and home router | going out is fine | coming in must be allowed |
+| Can it be trusted? | **no** | it's yours, so you decide |
+
+That's why you can browse from any café, and yet nobody can reach a server on your laptop without some extra work.
+
+### Never trust the client
+
+This is the most important line of the table. Whoever wrote the client, you don't control it. Anyone can open the developer
+tools and change the price, or leave the browser out completely:
+
+```bash
+curl -X POST https://shop.example/orders -d '{"product": 7, "price": 0.01}'
+```
+
+Hiding a button is good design. It isn't protection. **Every rule that matters is checked on the server.** More on that in
+[who may do what](../../Security/19-authentication-and-authorization/04-who-may-do-what.md).
+
+## In real life: a chain of both
+
+When you open a shop's website, your request passes through a row of programs. Each is a server for the one before it, and
+a client of the one behind it:
+
+```mermaid
+flowchart LR
+  b["browser"] --> cdn["CDN<br/>copies near you"] --> lb["load balancer<br/>picks a server"] --> app["your app"]
+  app --> db[("database")]
+  app --> cache[("Redis")]
+  app --> pay["payment company"]
+```
+
+So "the server is slow" isn't an answer yet. **Which arrow is slow?** That's the real question, and you'll learn to measure
+each one.
+
+## Does the server remember you?
+
+Imagine you call a shop's phone line twice, and get two different people. If the first one kept your order in their head, the
+second can't help you.
+
+- **Stateful:** the server keeps something about you in its own memory. Simple, until you have two servers, or restart one.
+- **Stateless:** each request brings everything that's needed, or the server looks it up in a shared place.
+
+```mermaid
+flowchart TB
+  subgraph bad["Remembering in memory"]
+    direction LR
+    u1["you, 1st request"] --> a1["server A: knows you"]
+    u2["you, 2nd request"] --> a2["server B: who are you?"]
+  end
+  subgraph good["Remembering in a shared place"]
+    direction LR
+    v1["you, 1st request"] --> b1["server A"] --> r[("Redis or<br/>database")]
+    v2["you, 2nd request"] --> b2["server B"] --> r
+  end
+  bad ~~~ good
+```
+
+**The usual answer:** servers that remember nothing, and one shared database that remembers everything. Then you can add a server,
+restart one or lose one, and nobody notices.
+
+## Two kinds of go-between
+
+People mix these up all the time. Ask: **whose side is it on?**
+
+- A **forward proxy** stands in front of **clients**, and speaks for them. A company network, a VPN. The website sees the proxy
+  and not you.
+- A **reverse proxy** stands in front of **servers**, and speaks for them. Nginx, Cloudflare, a load balancer. You see the proxy
+  and not the server.
+
+Every go-between can change headers. So behind one, your app sees the **proxy's** IP address as the visitor's, unless you set it up
+properly. [Note 05](./05-ip-addresses-ports-dns.md) shows how.
+
+## When the server wants to speak first
+
+It can't. The client always starts. Here's how real products get around that:
+
+| Way | Who starts | You know it from |
+|---|---|---|
+| Ask again every few seconds | client | "is my file ready?" |
+| Server-sent events | client asks once, server keeps talking | live scores, AI answers appearing word by word |
+| WebSocket | client opens the line, then both talk | chat, games |
+| Webhook | **the other server** calls yours: roles swapped | "this payment went through" |
+
+[Topic 26](../../BeyondREST/26-realtime-webhooks-uploads/) builds all of them.
+
+There's also **peer-to-peer**, where everybody is both at once, as in BitTorrent. Even there, a normal server usually helps people find
+each other first.
+
+## Pitfalls
+
+- **Checking only in the browser.** The check on the page is for comfort. The one on the server counts.
+- **Calling `localhost` from a phone or a container.** `localhost` always means "this same machine". On a phone, that's the phone.
+- **Keeping logins in a variable.** Works with one server, on your laptop. Fails with two.
+- **No time limit on calls you make yourself.** As a client of a slow service, you become slow too.
+  See [timeouts](../../Production/25-reliability/01-timeouts.md).
+
+## Cheat sheet
+
+```
+client          starts, can be anywhere, can't be trusted
+server          waits, needs a known address, serves many at once
+your backend    both: server for the browser, client of the database
+stateless       remember in a shared place, not in the program
+forward proxy   on the client's side        reverse proxy   on the server's side
+```
+
+---
+
+[← 01. What happens when you type a URL](./01-what-happens-when-you-type-a-url.md) · [01 index](./README.md) · **Next:** [03. HTTP and HTTPS](./03-http-https-basics.md) →

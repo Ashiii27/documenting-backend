@@ -1,82 +1,105 @@
 # IP Addresses, Ports, and DNS
 
-Three separate systems that are always discussed together:
+> An IP address is the building, a port is the flat, and DNS is the address book. Most "it can't connect" problems are a mix-up between these three.
 
-- **IP address** — *which machine* (addressing + routing).
-- **Port** — *which program* on that machine.
-- **DNS** — the name → address mapping, so humans don't memorise numbers.
+> **Verification:** the DNS answers, the four connection tests and the address checks were run with dig, Node 26, Python 3.14 and Go 1.27. Addresses such as `203.0.113.10` are
+> reserved for examples and belong to nobody.
 
-```
-                    DNS                    IP + port
-"api.example.com" ──────▶ 203.0.113.10 : 443 ──▶ a process on a host
-   (name)                  (host)      (port)     (socket)
+```mermaid
+flowchart LR
+  n["api.example.com<br/>a name, for people"] -->|"DNS"| ip["203.0.113.10<br/>which computer"] -->|"port 443"| p["your program<br/>which program on it"]
 ```
 
-A **socket** is the combination `(protocol, src IP, src port, dst IP, dst port)`.
-Two connections from your machine to the same server look like different sockets
-because the source ports differ.
+**New to this?** Read "What an address looks like", "Listening: the mistake everyone makes once", all of part 2 up to the table, and the first half of part 3. The rest is **for later**.
 
 ---
 
 # 1. IP Addresses
 
-## IPv4
+## What an address looks like
 
-32 bits, written as four octets: `203.0.113.10`. Total space: ~4.3 billion — and
-it ran out at the IANA level in 2011, which is why NAT and IPv6 exist.
+**IPv4** is four numbers from 0 to 255: `203.0.113.10`. That allows about 4 billion addresses. The internet used them up in 2011.
 
-## IPv6
+**IPv6** is the answer: `2001:db8:85a3::8a2e:370:7334`. There are so many that we'll never run out. `::` stands for a row of zeros.
 
-128 bits, eight groups of hex: `2001:0db8:85a3::8a2e:0370:7334`. `::` collapses
-one run of zeros. Effectively unlimited, and it restores true end-to-end
-addressability (no NAT needed).
+Both are in use, side by side. A real name often has several of each:
 
-Practical rules:
+```console
+$ dig +noall +answer example.com A
+example.com.    171  IN  A     172.66.147.243
+example.com.    171  IN  A     104.20.23.154
+$ dig +noall +answer example.com AAAA
+example.com.    300  IN  AAAA  2606:4700:10::ac42:93f3
+example.com.    300  IN  AAAA  2606:4700:10::6814:179a
+```
 
-- In code and configs, **always handle both**. Use `getaddrinfo` / language APIs,
-  not hand-rolled string parsing.
-- Log IPv6 correctly — a naive `split(':')` breaks on every IPv6 address.
-- Bind explicitly: `0.0.0.0` = all IPv4 interfaces, `::` = all IPv6 (and usually
-  IPv4 too, depending on `IPV6_V6ONLY`). `127.0.0.1` = loopback only.
+So never cut an address apart yourself. `address.split(':')` to get the port works with IPv4 and breaks with every IPv6 address. Use your language's tools.
 
-## Special ranges you must recognise
+## Listening: the mistake everyone makes once
+
+A server chooses **which door** it listens at. The same program, twice, asked in two ways:
+
+```
+listening on 127.0.0.1   from this machine    answers
+listening on 127.0.0.1   through the network  ECONNREFUSED
+listening on 0.0.0.0     from this machine    answers
+listening on 0.0.0.0     through the network  answers
+```
+
+- **`127.0.0.1`**, also called `localhost`, means "only this machine". Right for a database on your laptop.
+- **`0.0.0.0`** means "every door". You need it inside a **container**, because there, requests come from outside. "It works on my machine and not in Docker" is very often
+  exactly this.
+
+## Addresses with a special meaning
 
 | Range | Meaning |
 |-------|---------|
-| `127.0.0.0/8` | Loopback (this machine) |
-| `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | RFC 1918 private — not routable on the Internet |
-| `169.254.0.0/16` | Link-local / APIPA — "DHCP failed" |
-| `100.64.0.0/10` | CGNAT (carrier-grade NAT) |
-| `224.0.0.0/4` | Multicast |
-| `203.0.113.0/24`, `198.51.100.0/24`, `192.0.2.0/24` | Documentation (TEST-NET) — use these in examples |
-| `::1` | IPv6 loopback |
-| `fc00::/7` | IPv6 unique local |
-| `fe80::/10` | IPv6 link-local |
+| `127.0.0.0/8` | this machine |
+| `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | private: used at home, in offices and by Docker. Can't be reached from the internet |
+| `169.254.0.0/16` | "I got no address". In the cloud, `169.254.169.254` hands out keys: [be careful](../../Security/20-api-security/02-when-your-server-makes-requests.md) |
+| `100.64.0.0/10` | many customers of a mobile provider share one address |
+| `203.0.113.0/24`, `198.51.100.0/24`, `192.0.2.0/24` | for examples like these |
+| `::1` | this machine, in IPv6 |
+| `fc00::/7` | private, in IPv6 |
+| `fe80::/10` | only within your own network, in IPv6 |
 
-Docker's defaults (`172.17.0.0/16`) come out of RFC 1918 too — which is why
-`172.17.x.x` appearing in logs may be a container, not a customer.
+If you see `172.17.x.x` in a log, it's probably a Docker container and not a customer.
 
-## Public vs private, NAT, and why servers care
+## One address for the whole house
 
-Most hosts don't have a globally routable address; a router translates private
-addresses to one public IP (**NAT**) using ports to disambiguate.
+Your phone and laptop have private addresses such as `192.168.1.20`. The world sees only one: your router's. It keeps a list of who asked for what, and passes each answer to the right
+device. That's called **NAT**.
 
-Consequence for backends: **`req.ip` may be the proxy's IP, not the client's.**
-Behind a load balancer you must read the forwarded header — and only trust it
-from a known proxy, because clients can spoof it.
+Two things follow:
 
+- **Nobody can call your laptop from outside**, because the router wouldn't know whom to pass it to.
+- **One address isn't one person.** A whole office, or thousands of phones, can share one. If you block an address after ten wrong passwords, you may lock out a university.
+
+### Who is this visitor, really?
+
+Behind a load balancer, every request seems to come from the load balancer. The real address travels in a header, and each stop adds the address that called it:
+
+```mermaid
+flowchart LR
+  c["visitor<br/>203.0.113.7"] --> p1["CDN<br/>10.0.0.4"] -->|"X-Forwarded-For:<br/>203.0.113.7"| p2["load balancer<br/>10.0.0.9"] -->|"X-Forwarded-For:<br/>203.0.113.7, 10.0.0.4"| a["your app"]
 ```
-X-Forwarded-For: 203.0.113.7, 10.0.0.4, 10.0.0.9
-                 ↑ real client  ↑ proxy1  ↑ proxy2 (closest)
-```
 
-The left-most value is the *claimed* original client (spoofable), the right-most
-is the address your immediate peer saw. Configure your framework's "trusted
-proxies" setting so it parses this correctly rather than trusting blindly.
+**Anybody can send this header themselves.** A visitor who writes `X-Forwarded-For: 1.2.3.4` ends up as `1.2.3.4, 203.0.113.7, …`. So the **left** end can be invented. Only the entries that **your own**
+machines added, on the right, are true. Tell your framework which proxies are yours, and it counts from the right:
 
-## Subnets and CIDR (you will need this)
+| Framework | Setting |
+|---|---|
+| Express | `app.set('trust proxy', 2)` for two proxies. **Not `true`**: that believes the left end |
+| FastAPI | `uvicorn --proxy-headers --forwarded-allow-ips=10.0.0.9` |
+| Go | nothing built in. Take the entry yourself, counted from the right |
+| Spring Boot | `server.forward-headers-strategy=native` |
+| ASP.NET Core | `UseForwardedHeaders`, with `KnownProxies` |
 
-`203.0.113.10/24` — the `/24` is the number of leading network bits.
+(Settings from each framework's documentation. Not run here.) Get this wrong, and your [rate limiter](../../Security/20-api-security/04-limits-and-abuse.md) can be avoided by changing one header.
+
+## `/24`, and what it means (For later)
+
+Firewalls and clouds talk about **groups** of addresses, written like `203.0.113.0/24`. The number after the slash says how much of the address is fixed. The rest is free:
 
 ```
 203.0.113.10/24  →  network 203.0.113.0, mask 255.255.255.0, 256 addresses
@@ -84,245 +107,245 @@ proxies" setting so it parses this correctly rather than trusting blindly.
 192.168.1.128/26 →  64 addresses
 ```
 
-Concise mental model: `/N` leaves `2^(32-N)` addresses. Common values:
+The larger the number, the smaller the group: `/N` leaves `2^(32-N)` addresses.
 
 | CIDR | Addresses | Common use |
 |------|-----------|-----------|
-| /32 | 1 | one host |
-| /24 | 256 | small subnet / VPC |
-| /16 | 65,536 | VPC / office |
-| /8 | 16.7M | private class A |
+| /32 | 1 | exactly one computer |
+| /24 | 256 | one part of a network |
+| /16 | 65,536 | a company's network in the cloud |
+| /8 | 16.7 million | all of `10.…` |
+| /0 | everything | `0.0.0.0/0` means **the whole world** |
 
-If you're writing an allowlist or a rate limiter keyed by IP, **you need CIDR
-matching** (e.g. `ipaddress` in Python, `net` in Go, `ipaddr.js` in Node), and
-you need to handle IPv4-mapped IPv6 (`::ffff:203.0.113.10`) — a top cause of
-"my IP blocklist doesn't work".
+To check whether an address is in a group, don't compare text. Every language has a tool:
+
+```js
+import net from 'node:net';
+const internal = new net.BlockList();
+internal.addSubnet('10.0.0.0', 8);
+internal.check('10.4.2.1');                    // true
+internal.check('::ffff:10.4.2.1', 'ipv6');     // true
+```
+
+```python
+import ipaddress
+ipaddress.ip_address("10.4.2.1") in ipaddress.ip_network("10.0.0.0/8")   # True
+```
+
+```go
+_, internal, _ := net.ParseCIDR("10.0.0.0/8")
+internal.Contains(net.ParseIP("10.4.2.1"))     // true
+```
+
+The second line in the Node example is a trap. **An IPv4 address can arrive in IPv6 clothes**: `::ffff:10.4.2.1`. If your blocklist compares text, it lets that one through.
 
 ---
 
 # 2. Ports
 
-A port is a 16-bit number (0–65535) identifying a **process/endpoint** on a host,
-so one IP can serve many services.
+One computer runs many programs. The **port**, a number from 0 to 65535, says which one you want.
 
-## Ranges
+Only one program can have a port. Start a second one, and you get one of the most common errors there is:
+
+```
+EADDRINUSE: address already in use :::3000
+```
+
+Usually it's your own server from before, still running in another terminal. Find it with `lsof -i :3000`.
+
+## Three groups
 
 | Range | Name | Notes |
 |-------|------|-------|
-| 0–1023 | System/well-known | Need root (or `CAP_NET_BIND_SERVICE`) to bind on Linux |
-| 1024–49151 | Registered | Assigned to apps (e.g. 3306 MySQL, 5432 Postgres) |
-| 49152–65535 | Ephemeral | Chosen by the OS for outbound connections |
+| 0–1023 | well known | on Linux, only an administrator may use them. That's why you develop on 3000 or 8080 |
+| 1024–49151 | registered | for your apps, databases and so on |
+| 49152–65535 | temporary | the system picks one for each connection **you** open (Linux starts at 32768) |
 
-## Well-known ports
+## Ports worth knowing
 
 | Port | Service |
 |------|---------|
 | 22 | SSH |
-| 25 / 587 / 465 | SMTP (relay / submission+STARTTLS / implicit TLS) |
-| 53 | DNS (UDP **and** TCP) |
+| 587, 465 | sending email |
+| 53 | DNS |
 | 80 | HTTP |
-| 443 | HTTPS (and HTTP/2, HTTP/3 over UDP 443) |
+| 443 | HTTPS |
 | 3306 | MySQL / MariaDB |
 | 5432 | PostgreSQL |
 | 6379 | Redis |
 | 27017 | MongoDB |
-| 9200 | Elasticsearch |
-| 11211 | Memcached |
-| 9090 | Prometheus (customary) |
+| 3000, 5000, 8000, 8080 | what people use while developing |
 
-Ports aren't authentication. **Exposing 5432 or 6379 to the internet is how
-databases get ransomed** — bind to private interfaces or a local socket, and use
-a security group. This is the single most common infrastructure mistake.
+**Never let the internet reach 5432, 6379 or 27017.** Machines search the whole internet for open databases, day and night. They find yours within hours, delete the data, and leave a note asking for money.
 
-## Ephemeral ports and the "too many connections" wall
+## Running out of ports (For later)
 
-Each outbound connection consumes one ephemeral port on the client side, and the
-4-tuple must be unique. A busy node making thousands of short-lived connections
-to the same upstream can exhaust ephemeral ports or the conntrack table, showing
-up as `EADDRNOTAVAIL` / `cannot assign requested address` / connection timeouts.
+Every connection **you** open needs a temporary port on your side, and it stays reserved for about a minute after closing. A busy server that opens a new connection for each call runs out of them. The error is
+`EADDRNOTAVAIL`, or "cannot assign requested address".
 
-Fixes: **connection pooling / reuse**, raising
-`net.ipv4.ip_local_port_range`, and scaling horizontally. This is the real reason
-HTTP keep-alive and DB pools exist — not just latency.
+The cure is to [reuse connections](./04-request-response-cycle.md). That's the second reason for connection pools, besides being quicker.
 
 ---
 
 # 3. DNS
 
-DNS is a distributed, hierarchical, cached database whose job is to answer
-"what's the address for this name?"
+You know the name, and you need the number. No single computer has the whole list. It's split up like a company: at the top, they only know the departments, and each department knows its own people.
 
-## The hierarchy
+## Who gets asked?
 
-```
-                    . (root servers)          ← 13 named root server clusters
-                    │
-        ┌───────────┼───────────┐
-       com         org         in            ← TLD nameservers
-        │
-    example.com                               ← authoritative nameservers
-        │
-   api.example.com                            ← the record you asked for
-```
+Names are read **from right to left**. `www.example.com` means: in `com`, look for `example`, and there, look for `www`.
 
-Nobody owns the whole thing; each level delegates the next with `NS` records.
-
-## Resolution: recursive vs iterative
-
-Two modes you should distinguish clearly:
-
-**Recursive** (your resolver does the walking for you — a stub to a recursive
-resolver, e.g. your ISP or `1.1.1.1`):
-
-```
-Stub resolver (your OS) ── "api.example.com?" ──▶ Recursive resolver
-                                                     │
-                                       ┌─────────────┴─────────────┐
-                                       │ may iterate:              │
-                                       │  1. ask root → .com NS    │
-                                       │  2. ask .com → example.com NS │
-                                       │  3. ask example.com NS → A record │
-                                       └─────────────┬─────────────┘
-Stub resolver ◀──── 203.0.113.10 ────────────────────┘
+```mermaid
+sequenceDiagram
+  participant Y as Your computer
+  participant R as Resolver
+  participant Root as Root
+  participant Com as .com
+  participant Ex as example.com
+  Y->>R: example.com?
+  R->>Root: example.com?
+  Root-->>R: ask the ones for .com
+  R->>Com: example.com?
+  Com-->>R: ask its own server
+  R->>Ex: example.com?
+  Ex-->>R: 104.20.23.154
+  R-->>Y: 104.20.23.154
 ```
 
-**Iterative** is what the recursive resolver does internally: each server answers
-either the record or a referral to the next server ("I don't know, ask them").
+The **resolver** belongs to your internet provider, or it's a public one such as `1.1.1.1`. You can watch it happen. `dig +trace` plays the resolver, and asks each one itself:
 
-## The full lookup path (with caches)
+```console
+$ dig +trace example.com
+;; Received 836 bytes from 198.97.190.53#53(h.root-servers.net) in 283 ms
+example.com.   172800  IN  NS  elliott.ns.cloudflare.com.
+;; Received 359 bytes from 192.12.94.30#53(e.gtld-servers.net) in 259 ms
+example.com.   300     IN  A   104.20.23.154
+;; Received 72 bytes from 162.159.44.228#53(elliott.ns.cloudflare.com) in 51 ms
+```
+
+(Shortened.) Almost 600 ms, if nobody remembers anything. That's why **everybody** remembers.
+
+## Everybody remembers
 
 ```
-browser cache → OS cache (nscd/systemd-resolved) → /etc/hosts → recursive resolver cache
-   → [root → TLD → authoritative] → response → cached per TTL at each hop
+browser → your computer (first /etc/hosts, then its memory) → resolver → root → .com → example.com's server
 ```
 
-`/etc/hosts` wins over DNS on most systems — a classic source of "it works on my
-machine".
+`/etc/hosts` is a file on your own computer, and it wins over DNS. Handy for testing (`127.0.0.1 shop.test`), and a classic reason for "it only works on my machine", when a line from last year is still in there.
 
-## Record types
+## What can be stored under a name
 
 | Type | Purpose | Example value |
 |------|---------|---------------|
 | `A` | name → IPv4 | `203.0.113.10` |
 | `AAAA` | name → IPv6 | `2001:db8::10` |
-| `CNAME` | alias to another **name** | `api.example.com → lb.example.net` |
-| `MX` | mail exchanger (+ priority) | `10 mail.example.com` |
-| `TXT` | arbitrary text | SPF/DKIM/DMARC, domain verification |
-| `NS` | delegation to authoritative servers | `ns1.example.com` |
-| `SOA` | zone's primary authority, serial, timers | one per zone |
-| `SRV` | service + port + priority/weight | used by SIP, some service discovery |
-| `CAA` | which CAs may issue certs | `0 issue "letsencrypt.org"` |
-| `PTR` | reverse: IP → name | `10.113.0.203.in-addr.arpa` |
-| `ALIAS`/`ANAME` | vendor extension: CNAME-at-apex | Route 53, Cloudflare |
+| `CNAME` | "look under this other **name**" | `www.github.com → github.com` |
+| `MX` | who takes the email | `10 mail.example.com` |
+| `TXT` | any text. "Prove that this domain is yours", and which servers may send your email | |
+| `NS` | "ask this server about it" | `ns1.example.com` |
+| `CAA` | who may make certificates for you | `0 issue "letsencrypt.org"` |
+| `PTR` | the other way round: number → name | used by mail servers |
 
-Rules that bite people:
+**The rule that catches people:** the bare domain (`example.com`, without `www`) can't have a `CNAME`, because it already has other records, and a `CNAME` must be alone. If your hosting company gives you a name and not a
+number, use what your DNS provider calls `ALIAS`, `ANAME` or "flattening".
 
-- **CNAME cannot coexist with other records** at the same name (especially not
-  at the zone apex, where `MX`/`NS`/`SOA` must live) — hence `ALIAS`/`ANAME` or
-  Cloudflare's flattening.
-- **CNAME chains cost extra lookups.** Keep them short.
-- **PTR records must match** `A` records or mail providers will reject you.
+## How long do they remember? (TTL)
 
-## TTL and caching — the operational heart of DNS
+Each answer says for how many seconds it may be kept. In the output above it's the number in the second column: 300.
 
-`TTL` (seconds) tells resolvers how long to cache a record.
+So when you move your site to a new server, some people go to the old one until their copy runs out. **"DNS takes 24 hours" isn't a law.** It only means that the TTL was 24 hours.
 
-- **High TTL** (e.g. 86400) → fewer lookups, faster for users, but changes
-  propagate slowly (worst case, the duration of the old TTL).
-- **Low TTL** (60) → fast failover and migration, more query volume.
+How to move without trouble:
 
-**The migration playbook**: lower the TTL to ~60 *at least one old-TTL period
-before* the change, make the change, verify, then raise it back. Skipping the
-first step is the classic "DNS migration took 24 hours" incident.
+1. **A day before**, set the TTL to 60 seconds, and wait until the old, long one has run out everywhere.
+2. Start the new server, and leave the old one running.
+3. Change the address.
+4. Watch the old server's log. When nobody comes any more, switch it off. Some networks remember longer than they should, so give it a day or two.
+5. Set the TTL back to an hour.
 
-Also: many resolvers and ISPs **ignore TTLs** and cache longer; negative
-responses cache too (`SOA MINIMUM` / NSEC negative TTL). Plan for it.
+**"Not found" is remembered too.** If you open the new name in your browser *before* you create it, your computer may insist for minutes that it doesn't exist. Create first, look afterwards.
 
-## TTL 0 doesn't mean uncached
+## In your code
 
-`TTL 0` means "don't cache", but every hop may still cache briefly. There is no
-way to force-flush the Internet. Design for propagation delay.
+You rarely ask DNS yourself, since every HTTP client does it. If you do need to, ask the way the system asks (including `/etc/hosts`):
 
-## DNS-based traffic management
+| Language | Look up a name |
+|---|---|
+| Node.js | `await dns.promises.lookup('example.com', { all: true })` |
+| Python | `socket.getaddrinfo("example.com", 443)` |
+| Go | `net.LookupHost("example.com")` |
+| Java | `InetAddress.getAllByName("example.com")` |
+| C# | `await Dns.GetHostAddressesAsync("example.com")` |
 
-- **Round-robin**: multiple `A` records, clients pick one. Crude — no health
-  awareness, and clients cache.
-- **Weighted records**: send a share of traffic to a canary.
-- **GeoDNS**: answer differently by resolver location (latency routing, data
-  residency).
-- **Failover / health checks**: health-check endpoints and withdraw bad records.
-- **Anycast**: the *same* IP announced from many locations; BGP routes each user
-  to the nearest. This is how `1.1.1.1` and root servers work, and it's what makes
-  DNS itself fast. Note: anycast is BGP, not DNS — but this is where people usually
-  meet it.
+(The first three were run, and gave the same four addresses.)
 
-## Negative caching and error semantics
+**Programs remember as well, sometimes for too long.** Nginx looks up the servers behind it **once, when it starts**. After a move, it keeps sending people to the old address until you reload it. And a connection pool stays with
+the address it knows for as long as its connections live.
 
-`NXDOMAIN` = the name doesn't exist. `NODATA`/`NXRRSET` = the name exists but has
-no record of that type. They are cached differently and behave differently in
-clients — "no AAAA" is not "no such host".
+## Sending people to the right place (For later)
 
-## DNS security
+- **Several addresses for one name:** clients pick one. Simple, but nobody checks whether that server is still alive.
+- **By place:** someone in India gets the server in Mumbai.
+- **By health:** if one stops answering, its address is taken out.
+- **Anycast:** the *same* address exists in hundreds of places, and the network leads you to the nearest. That's how `1.1.1.1` is quick everywhere.
 
-- **Spoofing/cache poisoning**: forged responses poisoning a resolver's cache.
-- **DNSSEC**: cryptographic signatures on records (`RRSIG`, `DNSKEY`, `DS`). It
-  authenticates data, it does **not** encrypt. Deployment is patchy.
-- **DNS over HTTPS (DoH) / DNS over TLS (DoT)**: encrypts the *query* path,
-  preventing snooping and on-path tampering — but pushes resolution to a few
-  big providers, which is its own privacy/centralisation trade-off.
-- **Dangling CNAME / subdomain takeover**: a `CNAME` pointing at a deprovisioned
-  SaaS host lets an attacker claim it and serve pages on *your* domain. Audit
-  DNS records and remove stale ones.
+## What can go wrong on purpose
+
+- **The forgotten entry.** You try out a service, point `demo.yourshop.com` at it, and later cancel the service, but not the entry. Now somebody else can register that name there, and show their pages on **your** domain. This is
+  called **subdomain takeover**, and it happens to large companies. Delete the entry first, then the service.
+- **Your provider sees every name you look up**, unless you use encrypted DNS (DoH or DoT).
+- **Lose the domain, lose everything.** Whoever controls your DNS can get certificates and receive your email. Protect that account with two-factor, and turn on automatic renewal.
 
 ## Useful commands
 
 ```bash
-dig example.com                     # full answer, including TTL and section flags
-dig +short example.com              # just the answer
-dig example.com A +noall +answer    # clean answer section
-dig AAAA example.com
-dig MX example.com
-dig +trace example.com              # walk root → TLD → authoritative yourself
-dig @1.1.1.1 example.com            # ask a specific resolver
-dig -x 203.0.113.10                 # reverse lookup (PTR)
-dig ANY example.com                 # usually restricted these days
-
-host example.com
-nslookup example.com
-getent hosts example.com            # what the OS resolver actually returns (honours /etc/hosts)
-
-# See which resolver is configured
-cat /etc/resolv.conf
-resolvectl status                   # systemd-resolved systems
-
-# Watch DNS queries live
-sudo tcpdump -i any -n port 53
+dig +short example.com         # only the address
+dig +noall +answer example.com # with type and TTL
+dig +trace example.com         # walk from the root yourself
+dig @1.1.1.1 example.com       # ask a different resolver: does it agree?
+getent hosts example.com       # what your programs get, including /etc/hosts
 ```
 
-`dig +trace` is the single best way to *understand* the hierarchy — run it once
-and watch delegation happen.
+If `dig` and `getent` disagree, look in `/etc/hosts`.
 
-## DNS in containers and services
+## Names inside Docker and Kubernetes
 
-- Docker's embedded DNS resolves service names on user-defined networks;
-  `localhost` inside a container is the container, not the host.
-- Kubernetes: **CoreDNS**, Services get cluster-internal names like
-  `my-svc.my-namespace.svc.cluster.local`. `search` domains in
-  `/etc/resolv.conf` expand short names.
-- **`ndots`** in Kubernetes (default 5) makes short external names try several
-  cluster suffixes first — a real latency source. Use FQDNs (trailing dot) or
-  tune `ndots`.
-- Missing `resolver` config in Nginx (it resolves upstream names **once at
-  startup** unless you use a variable) means a bounced DNS record never takes
-  effect until reload. This breaks blue/green rollouts constantly.
+- In Docker Compose, **the name of the service is its address**: your app reaches the database at `db:5432`. And `localhost` in a container means **that container**, not your computer. After "address in use", this is the most common question about
+  Docker.
+- In Kubernetes, a service called `orders` is reachable as `orders`, or in full as `orders.shop.svc.cluster.local`.
 
 ---
 
-# Summary table
+# What is broken?
 
-| Question | Answering system | Failure symptom |
+| Question | Answered by | If it goes wrong |
 |----------|-----------------|-----------------|
-| Which host? | IP address | Unreachable / timeout / no route |
-| Which program? | Port | Connection refused |
-| Which name? | DNS | NXDOMAIN / name not resolved |
-| Which conversation? | Socket (4-tuple) | Port exhaustion, conntrack full |
+| Which computer? | IP address | timeout, "no route to host" |
+| Which program? | port | `ECONNREFUSED`: nobody's listening there |
+| What's its number? | DNS | `ENOTFOUND`, `NXDOMAIN` |
+| Is my port free? | your computer | `EADDRINUSE`: something is already there |
+
+## Cheat sheet
+
+```
+127.0.0.1     only this machine            0.0.0.0     everyone, and needed in a container
+10… 192.168…  private                      /24  256 addresses     /32  one     0.0.0.0/0  the world
+real visitor  X-Forwarded-For, counted from the RIGHT, only for proxies that are yours
+moving        TTL down a day before → change → watch the old one → TTL up
+delete        first the DNS entry, then the service behind it
+```
+
+## Practice
+
+Your app runs in Docker Compose together with PostgreSQL. It says `connect ECONNREFUSED 127.0.0.1:5432`. On your laptop, without Docker, the same settings worked. What's wrong?
+
+<details>
+<summary>Answer</summary>
+
+Inside the container, `127.0.0.1` is the app's **own** container, and no database is running in there. Use the name of the service: `postgres://…@db:5432/…`. "Refused" was the hint: it did reach a computer, only the wrong one.
+
+</details>
+
+---
+
+[← 04. Request and response](./04-request-response-cycle.md) · [01 index](./README.md) · **Next:** [06. Status codes](./06-status-codes.md) →

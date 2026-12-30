@@ -1,9 +1,15 @@
 # What Happens When You Type a URL
 
-> The single most-asked "fundamentals" interview question, because the answer
-> touches DNS, TCP, TLS, HTTP, the OS, and the browser — all at once.
+> You press Enter, and half a second later there's a page. In between, your computer has asked for directions, shaken
+> hands twice, checked an ID card, and only then asked its question.
 
-Take `https://api.example.com:443/users/42?tab=posts#top`
+> **Verification:** the times and the raw request below were captured with curl 8.24, against `https://example.com` and
+> [`examples/raw.mjs`](./examples/raw.mjs). `api.example.com` in the explanations is a made-up name.
+
+It's also the most popular interview question about the web, because one question touches everything. The short answer
+takes a minute. This note is the long one.
+
+We'll follow this address: `https://api.example.com:443/users/42?tab=posts#top`
 
 Here is the whole trip. The numbers match the steps below.
 
@@ -25,9 +31,9 @@ sequenceDiagram
   Note over B: 8. read it and draw the page
 ```
 
-## Step 0 — Parse the URL
+## Step 0: Take the URL apart
 
-A URL is a structured string, not a location on a disk.
+A URL looks like one thing, and it's really six:
 
 | Part | Value | Meaning |
 |------|-------|---------|
@@ -36,202 +42,207 @@ A URL is a structured string, not a location on a disk.
 | Port | `443` | Explicit here, but often omitted and defaulted by scheme |
 | Path | `/users/42` | The resource identifier, interpreted by the *server* |
 | Query | `?tab=posts` | Parameters, interpreted by the *application* |
-| Fragment | `#top` | **Never sent to the server** — handled entirely by the client |
+| Fragment | `#top` | **never sent to the server**; the browser keeps it |
 
-That last row is a classic gotcha: anything after `#` is client-side only. A
-fragment declared at the end of a path is processed by the browser/router, so
-server logs will never contain it.
+Two things people get wrong here:
 
-Also note: the path is *not* a file path. `/users/42` has no obligation to map to
-a file; the server decides entirely what it means.
+- **Everything after `#` stays in the browser.** The server never sees it, so you'll never find it in a server log.
+- **The path isn't a file.** There's no folder called `users` with a file `42` in it. The server decides what `/users/42`
+  means.
 
-## Step 1 — Is it in the browser cache / HSTS cache?
+## Step 1: Do I have it already?
 
-Before any network I/O, the browser checks:
+The quickest request is the one you don't send. So the browser looks at home first:
 
-- **HTTP cache** — a previously stored response that is still fresh (see
-  `Cache-Control`, `ETag`, `Expires`). If fresh, we might be done, zero network.
-- **Service Worker** — a JS proxy that can answer the request itself.
-- **HSTS cache** — if the site previously sent
-  `Strict-Transport-Security`, the browser *refuses* to try `http://` and
-  rewrites to `https://` internally. This defends against SSL-stripping attacks.
+- **The HTTP cache.** Did we fetch this a moment ago, and did the server say we may keep it? Then we're finished.
+  ([More on this](../../Production/23-caching/02-the-cache-in-http.md))
+- **A service worker.** Some sites install a small script that can answer by itself, even without a network.
+- **The HTTPS-only list.** If the site once said "always use HTTPS with me" (a header called `Strict-Transport-Security`,
+  or HSTS), the browser changes `http://` to `https://` by itself, before anything is sent.
 
-## Step 2 — DNS resolution: name → IP
+## Step 2: Find the address (DNS)
 
-`api.example.com` is meaningless to a router; routers only forward packets to IP
-addresses. So the resolver finds an `A` (IPv4 `203.0.113.10`) or `AAAA` (IPv6)
-record. See [IP/DNS notes](./05-ip-addresses-ports-dns.md) for the full hierarchy
-and record types. Layered caching means this step is usually **sub-millisecond**
-(local cache) and only occasionally goes to the network.
+Computers don't find each other by name. They need a number, such as `203.0.113.10`. **DNS** is the address book of the
+internet: you give it a name, and it gives you the number.
 
-If this step fails you get `ERR_NAME_NOT_RESOLVED` / `NXDOMAIN` — the connection
-is never even attempted.
+The answer is remembered in several places, so most of the time this takes no time at all.
+[Note 05](./05-ip-addresses-ports-dns.md) shows who gets asked when nobody remembers.
 
-## Step 3 — TCP handshake (transport)
+If this step fails you get `ERR_NAME_NOT_RESOLVED` / `NXDOMAIN`. The connection
+is never even attempted, so nothing appears in the server's log either.
 
-Now we open a socket to `203.0.113.10:443`. TCP's three-way handshake:
+## Step 3: Shake hands (TCP)
 
-```
-Client                              Server
-  │ ──── SYN (seq=x) ───────────────▶ │   "I want to talk, my ISN is x"
-  │ ◀─── SYN+ACK (seq=y, ack=x+1) ─── │   "OK, my ISN is y, ack your x"
-  │ ──── ACK (ack=y+1) ─────────────▶ │   "Acknowledged"
-  │                                    │   connection ESTABLISHED
-```
+Now the browser calls that address. Before anybody says anything useful, both sides check that they can hear each other.
+That's the **three-way handshake**:
 
-Both sides now have acknowledged sequence numbers, which is what enables
-retransmission, ordering, and flow control.
-
-**Cost:** one round trip (RTT) *before* a single useful byte. On a 150 ms
-connection that's 150 ms of pure latency. This is why connection reuse
-(keep-alive), CDNs (smaller RTT), and QUIC/HTTP3 (handshake folded into the
-transport handshake) exist.
-
-**What can break here:** nothing listening on the port → `RST` →
-`ERR_CONNECTION_REFUSED` instantly. Silently dropped packets (firewall) → no
-reply → timeout → `ERR_CONNECTION_TIMED_OUT`. These two errors mean *very*
-different things and point at very different teams.
-
-Also relevant: if the server is behind a NAT/load balancer, your TCP connection
-terminates at the LB, not the app server.
-
-### DNS + TCP optimisation: Happy Eyeballs
-
-A host may have both `A` and `AAAA` records. The browser races IPv4 and IPv6
-connections (slight head start for IPv6) and uses whichever answers first,
-avoiding being stuck on a broken IPv6 path.
-
-## Step 4 — TLS handshake (security)
-
-Only for `https`. The goal: authenticate the server, agree on keys, and get an
-encrypted channel before any HTTP bytes are sent.
-
-TLS 1.3 in one round trip:
-
-```
-Client                                    Server
-  │ ─ ClientHello ───────────────────────────▶ │  (supported ciphers, key share, SNI=api.example.com)
-  │ ◀─ ServerHello, {Certificate}, {Finished}─ │  (chosen cipher, key share, cert chain)
-  │  ↳ verify cert vs trusted CAs, hostname,   │
-  │    validity, revocation                    │
-  │ ─ {Finished} ────────────────────────────▶ │
-  │ ◀════ encrypted application data ════════▶ │
+```mermaid
+sequenceDiagram
+  participant C as Browser
+  participant S as Server
+  C->>S: SYN: can you hear me?
+  S-->>C: SYN + ACK: yes. Can you hear me?
+  C->>S: ACK: yes
+  Note over C,S: connected
 ```
 
-Key points:
+Both also agree on numbers to count the bytes with. That's how TCP notices later that a piece is missing, and asks for it
+again.
 
-- **SNI** (`api.example.com`) is sent in plaintext so one IP can host many TLS
-  sites and the server knows which cert to present. (ECH is the emerging fix.)
-- **Certificate verification** checks three things: chain of trust up to a root
-  CA you trust, the hostname matches (CN or SAN), and the dates are valid.
-  Failure → the scary interstitial / `ERR_CERT_*`.
-- **Asymmetric** crypto (RSA/ECDSA) is used only to establish keys; bulk data
-  uses fast **symmetric** crypto (AES-GCM or ChaCha20-Poly1305).
-- TLS 1.3 has **0-RTT resumption** for repeat visitors — data can be sent with
-  the first flight, at the cost of replay risk (so only for idempotent requests).
+**What it costs:** one trip there and back, called a **round trip**, before a single useful byte. From India to a server in
+the USA, that's roughly 200 ms, and nothing you write in your code can change it. You can only avoid it: keep connections
+open and use them again, or put servers closer to people (a **CDN** does that).
 
-With HTTP/3, TLS is baked into QUIC and the transport + crypto handshakes happen
-together — often **1 RTT total**, or 0 on resumption.
+**What can break here** are two errors that look alike and mean very different things:
 
-## Step 5 — The HTTP request
+- **Refused**, at once: the computer is there, but no program is listening on that port. Did your app crash?
+- **Timed out**, after a long wait: nobody answers at all. Usually a firewall throws your packets away without a word.
 
-Now, and only now, does the application-level request go out:
+**For later:** a name can have an old-style address (IPv4) and a new one (IPv6). Browsers try both at nearly the same time
+and take whichever answers first. This trick is really called *Happy Eyeballs*.
 
-```http
-GET /users/42?tab=posts HTTP/1.1
-Host: api.example.com
-User-Agent: Mozilla/5.0 (…)
-Accept: application/json
-Accept-Encoding: gzip, br
-Cookie: session=abc123
+## Step 4: Check the ID card (TLS)
+
+Only for `https`. Two things have to be settled before anything private is said: **is this really api.example.com?** and
+**which secret key do we use from now on?**
+
+```mermaid
+sequenceDiagram
+  participant C as Browser
+  participant S as Server
+  C->>S: hello, I'm looking for api.example.com, and here's my half of a key
+  S-->>C: here's my half, and my certificate
+  Note over C: is it signed by someone I trust?<br/>for this name? still valid?
+  C->>S: all good
+  Note over C,S: from here on, everything is encrypted
 ```
 
-Note what is *not* there: no `#top`, and the `Host` header duplicates information
-from the URL because HTTP/1.1 needed it to route to the right virtual host.
+A **certificate** is an ID card for a website. A company that your computer already trusts has signed it. The browser
+checks three things: the signature, the name, and the date. If one is wrong, you get the big red warning.
 
-## Step 6 — Server-side journey
+**What it costs:** one more round trip with today's version (TLS 1.3), and two with the older 1.2.
 
-Once bytes reach the server, roughly:
+**For later:**
+
+- The slow kind of encryption (with a public and a private key) is only used to agree on a key. After that, a much faster
+  kind does the work.
+- The **name** of the site is still sent openly in the first message, so that one server can hold certificates for many
+  sites. This is called SNI. Your Wi-Fi café can't see *what* you read, but it can see *where*.
+- HTTP/3 does steps 3 and 4 together, in a single round trip.
+
+## Step 5: Ask the question (HTTP)
+
+Now, finally, the request itself. It's just text. This is what arrives at a server, exactly as it came
+([`raw.mjs`](./examples/raw.mjs) prints it):
 
 ```
-Load balancer / reverse proxy   → TLS often terminates here
-        ↓
-App server (Node/Django/Rails…) → routing table matches GET /users/42
-        ↓
-Middleware                      → logging, rate limit, auth (validate session/JWT)
-        ↓
-Handler / controller            → business logic
-        ↓
-Datastore / cache / services    → SELECT * FROM users WHERE id=42, or Redis GET
-        ↓
-Serialise                       → JSON, pick status code, headers
+$ curl -H 'Content-Type: application/json' -d '{"tab":"posts","x":1}' 'http://127.0.0.1:8099/users/42?tab=posts#top'
+
+POST /users/42?tab=posts HTTP/1.1\r\n
+Host: 127.0.0.1:8099\r\n
+User-Agent: curl/8.24.0\r\n
+Accept: */*\r\n
+Content-Type: application/json\r\n
+Content-Length: 21\r\n
+\r\n
+{"tab":"posts","x":1}
 ```
 
-Each arrow is a place latency hides. A request that feels slow is usually
-step-6 latency (a missing index, an N+1 query, a cold cache), not step 3.
+Look for three things:
 
-## Step 7 — The response
+- **`#top` is gone.** curl kept it, just as a browser would.
+- **`Host` repeats the name**, because one server may look after hundreds of websites.
+- **The empty line** in the middle. It means "that was all about the message, now comes the message".
+
+`\r\n` is the line ending. Normally you don't see it.
+
+## Step 6: The server gets to work
+
+This is the part you'll write. A request usually passes through several hands:
+
+```mermaid
+flowchart TD
+  lb["load balancer: picks a server, and TLS usually ends here"] --> app["your app: which code belongs to GET /users/42?"]
+  app --> mw["middleware: log it, count it, who is this?"]
+  mw --> h["your function: may they see it? what do we need?"]
+  h --> db[("database or cache")]
+  db --> ser["turn it into JSON, choose a status code"]
+```
+
+**When a page is slow, it's nearly always here**, and not in the network: a query without an
+[index](../../Database/22-databases-in-depth/01-indexes-and-query-plans.md), or fifty queries where one would do.
+
+## Step 7: The answer
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json; charset=utf-8
 Cache-Control: private, max-age=60
 ETag: "a1b2c3"
-Content-Length: 84
+Content-Length: 36
 
 {"id":42,"name":"Ada","tab":"posts"}
 ```
 
-## Step 8 — Client processes it
+It has the same form: a first line, some headers, an empty line, and the content. `200` means it worked.
+[Note 06](./06-status-codes.md) is about the others.
 
-Content sniffing by `Content-Type`, decoding (`gzip`/`br`), caching per the
-headers, then rendering. If it's HTML, the browser parses it and discovers
-subresources (CSS, JS, images) — **each of which repeats steps 2–7**, which is why
-one page load is dozens of requests. Then JS may fire further `fetch`/XHR calls,
-again repeating the cycle.
+## Step 8: Draw the page
 
-Finally the TCP connection is either kept alive for reuse or closed
-(`Connection: close`).
+The browser looks at `Content-Type` to find out what it got. For HTML, it reads the page and finds more addresses: styles,
+scripts, pictures. **Each of those goes through the same steps.** That's why one page is often a hundred requests. Then the
+scripts run, and ask for even more.
 
-## The whole thing as a timeline
+The connection stays open for a while, so the next requests can skip steps 2, 3 and 4.
 
+## Where did the time go?
+
+Two requests to `example.com`, measured one after the other over the same connection:
+
+```mermaid
+gantt
+  dateFormat x
+  axisFormat %L
+  section First
+  DNS, 95 ms : 0, 95
+  TCP, 10 ms : 95, 105
+  TLS, 264 ms : 105, 369
+  question and answer, 85 ms : 369, 454
+  section Second
+  question and answer, 91 ms : 0, 91
 ```
-parse → cache? → DNS ──┐
-                       ├─ TCP handshake ──┐
-                       │                  ├─ TLS handshake ──┐
-                       │                  │                  ├─ HTTP req → server
-                       │                  │                  │     ↓ (think)
-                       │                  │                  └─ HTTP resp ←
-   ◀────────────── you can only optimise each RTT ──────────────▶
-```
 
-## Practical: prove it to yourself
+(The numbers along the bottom are milliseconds.)
+
+**454 ms, and 91 ms.** The first time, more than three quarters of it was getting ready to talk. This one picture explains a
+lot of backend advice: keep connections open, use a pool for the database, and don't make ten small requests where one would do.
+
+## Try it yourself
 
 ```bash
-# 1. Resolve the name
-dig api.example.com +short
+# 1. Look up the address
+dig +short example.com
 
-# 2. Watch the TCP/TLS handshake timings in detail
-curl -v -o /dev/null -s -w '\nDNS:%{time_namelookup} TCP:%{time_connect} TLS:%{time_appconnect} TTFB:%{time_starttransfer} Total:%{time_total}\n' \
-  https://api.example.com/users/42
+# 2. See each step: the address, the certificate, what was sent (>) and what came back (<)
+curl -v https://example.com/ -o /dev/null
 
-# 3. Inspect the certificate chain
-openssl s_client -connect api.example.com:443 -servername api.example.com </dev/null
+# 3. Measure each step. The times count from the start, so subtract to get one step
+curl -s -o /dev/null https://example.com/ \
+  -w 'DNS %{time_namelookup}  TCP %{time_connect}  TLS %{time_appconnect}  first byte %{time_starttransfer}  total %{time_total}\n'
 
-# 4. See raw request/response, no interpretation
+# 4. Write the request by hand, with no browser and no curl
 printf 'GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n' | nc example.com 80
-
-# 5. See everything on the wire (needs root)
-sudo tcpdump -i any -n 'tcp port 443'
 ```
 
-Reading `DNS:` vs `TCP:` vs `TLS:` vs `TTFB:` from that `curl -w` line is the
-fastest triage in existence: it tells you whether to page the DNS team, the
-network team, or the application team.
+And open your browser's developer tools (F12), choose **Network**, load a page, and click on any line. Under **Timing**
+you'll find the same steps.
 
-## Common failure modes mapped to steps
+Number 3 is worth keeping. When somebody says "it's slow", it tells you in a second whether to look at the name, the
+network or the code.
 
-| Symptom | Step | Likely cause |
+## What went wrong, and in which step?
+
+| You see | Step | Usually because |
 |---------|------|--------------|
 | `ERR_NAME_NOT_RESOLVED` | 2 | Typo, missing record, DNS outage |
 | `ERR_CONNECTION_REFUSED` | 3 | Nothing listening / wrong port / app down |
@@ -239,20 +250,28 @@ network team, or the application team.
 | `ERR_CERT_*` | 4 | Expired cert, wrong hostname, incomplete chain |
 | `ERR_SSL_PROTOCOL_ERROR` | 4 | Speaking HTTP to a TLS port |
 | `301`/`308` redirect loop | 5/7 | Redirect config, proxy header mismatch |
-| `502` / `504` | 6 | Upstream app crashed / too slow |
+| `502` / `504` | 6 | your app crashed / is too slow |
 | Fast load, stale data | 1 | Aggressive caching |
 
-## Interview checklist
+## In an interview
 
-Mention all of these and you'll sound like you know the stack:
+Tell it as a story, in this order, and stop where they get curious: address → cache → DNS → TCP → TLS → request → server
+and database → answer → drawing the page. Two things show that you've really done this:
 
-1. URL parsing, fragment never sent
-2. Cache + service worker check first
-3. DNS hierarchy with caching
-4. TCP 3-way handshake (and that it costs an RTT)
-5. TLS handshake, cert validation, SNI
-6. HTTP request/response, headers
-7. Server-side middleware → handler → DB
-8. Rendering and subresource requests
-9. Keep-alive / connection reuse
-10. Concrete failure modes per step
+- **What it costs:** "TCP and TLS are each a round trip, so we keep connections open."
+- **What breaks:** "Refused means nobody is listening. A timeout usually means a firewall."
+
+## Cheat sheet
+
+```
+URL          scheme://host:port/path?query#fragment      the fragment never leaves the browser
+before HTTP  DNS (where?) → TCP (can you hear me?) → TLS (who are you?)
+refused      the computer is there, the program isn't
+timeout      nobody answers: firewall, or the wrong address
+slow         nearly always step 6: your code and its queries
+reuse        a second request on the same connection skips steps 2, 3 and 4
+```
+
+---
+
+[01 index](./README.md) · **Next:** [02. Client and server](./02-client-server-model.md) →
