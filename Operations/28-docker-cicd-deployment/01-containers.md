@@ -16,7 +16,7 @@ It isn't a small virtual machine. There's no second operating system. It's a nor
 The careless one is what most first tutorials show:
 
 ```dockerfile
-FROM node:26-alpine
+FROM node:26-slim
 COPY . .
 CMD npm start
 ```
@@ -27,7 +27,7 @@ It works. Now compare it with a careful one:
 |---|---|---|
 | Runs as | `root` | `node` |
 | What's inside | `.env`, the Dockerfile, everything in the folder | `package.json server.mjs` |
-| Stopping it | **11.5 s**, killed | 3.7 s, finished its work |
+| Stopping it | **11.2 s**, killed | 2.3 s, finished its work |
 
 ### Your secrets are inside
 
@@ -74,17 +74,19 @@ flowchart BT
 
 ```
 careless
-   (11.5 s)
+   (11.2 s)
    dev is ready on port 3000
 
 careful
-   (3.7 s)
+   (2.3 s)
    dev is ready on port 3000
    dev got SIGTERM
    dev finished its work and stopped
 ```
 
-Docker asks a container to stop by sending it a signal, waits 10 seconds, and then kills it. In the careless version, the signal went to a shell and to npm, and **never reached Node**. So every deploy took 10 seconds longer and cut off whoever was being served.
+Docker asks a container to stop by sending it a signal, waits 10 seconds, and then kills it. In the careless version, the signal went to a shell, and **never reached Node**. So every deploy takes 10 seconds longer and cuts off whoever is being served.
+
+The nasty part: it depends on the image. With `node:26-alpine`, the same line stops cleanly, because its shell behaves differently. [Here are the details](../../npm/06-npm-scripts.md). With `["node", …]` you don't have to think about it.
 
 ```dockerfile
 CMD npm start                    # ❌ a shell, which starts npm, which starts node
