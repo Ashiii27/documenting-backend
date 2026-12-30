@@ -1,215 +1,148 @@
 # 07. Populate (References Between Models)
 
-> `populate` is Mongoose's join. It is not magic and it is not free: know
-> exactly which queries it runs, and when to embed instead.
+> Bob deletes his account. The next day, the page with all the orders breaks. For everyone.
 
-> **Verification:** `populate` needs a live server (it issues additional
-> queries), which the build sandbox did not have. The schema side — declaring
-> `ref`, virtual populate definitions — is verified. Query transcripts below are
-> documented behaviour, clearly not captured output.
+## 1. Follow the pointer
 
-## The problem
+In the order, there's only Bob's number. `populate` fetches what's behind it:
 
 ```js
-const posts = await Post.find().limit(10);
-posts[0].author        // ObjectId("65f1…")  ← an id, not a user
-
-for (const p of posts) p.author = await User.findById(p.author);   // N+1: 11 queries
+const orders = await Order.find().select('customer').populate('customer', 'name');
+```
+```json
+[ { "customer": { "name": "Bob", "id": "…" } }, { "customer": { "name": "Ada", "id": "…" } } ]
 ```
 
-Populate does the same job in **2 queries** (one for the parent collection, one
-`$in` query for all referenced ids) instead of N+1.
+For it to work, the schema has to say where the pointer points to: `ref: 'Customer'`.
 
-## Declaring a reference
+## 2. What really happens
+
+It's not a `JOIN`. Mongoose asks **twice** and puts it together in your program:
+
+```
+orders.find({})
+customers.find({ _id: { $in: [ …96, …95 ] } }, { projection: { name: 1 } })
+```
+
+```mermaid
+sequenceDiagram
+  participant A as app
+  participant D as MongoDB
+  A->>D: orders
+  D-->>A: 200 orders with 40 different customers
+  A->>D: these 40 customers, please
+  D-->>A: 40 customers
+  Note over A: Mongoose puts them together
+```
+
+Whether there are 2 orders or 200, it's two queries. That's the big difference to a loop (`for (const o of orders) await Customer.findById(o.customer)`), which makes 201 of it. The [N+1 problem](../14-data-persistence-concepts/04-orm-odm-concept.md) again.
+
+But `populate` **in** a loop is the same mistake in disguise. Put it on the `find`.
+
+## 3. Always say which fields
 
 ```js
-const postSchema = new mongoose.Schema({
-  title:  { type: String, required: true },
-  body:   String,
-  author: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  tags:   [{ type: mongoose.Schema.Types.ObjectId, ref: 'Tag' }],
-});
+.populate('customer', 'name')            // only the name
+.populate('customer')                    // everything, including email and address
 ```
 
-- `type: ObjectId` stores the id
-- `ref: 'User'` names the **model** (not the collection) to resolve it
-- the field is still an id until you populate it
+Without a selection, every page that shows an order also tells the world the customer's email address. You don't see it on the website, but it's in the JSON.
 
-## Populating
+## 4. ⚠️ Pointers into nothing
+
+I deleted Bob and then loaded his order:
+
+```
+order of Bob, customer: null
+```
+
+And so `order.customer.name` breaks, on the page with **all** the orders. In PostgreSQL, the database would have refused to delete him (`REFERENCES`). MongoDB doesn't know that there's a connection.
+
+So you have to decide it yourself:
+
+| | How |
+|---|---|
+| Don't delete, only mark | `deletedAt: new Date()`, and empty the personal data |
+| Delete along with it | the orders too, in one [transaction](./04-crud-with-mongoose.md) |
+| Cope with it | `order.customer?.name ?? 'deleted account'` |
+
+You'll need the third one **anyway**. Sooner or later, a pointer points into nothing.
+
+⚠️ With `match`, the same thing happens, and that surprises many people:
 
 ```js
-// single path
-const posts = await Post.find().populate('author');
-
-// several paths, with per-path options
-const posts = await Post.find().populate([
-  { path: 'author', select: 'name email' },
-  { path: 'tags', select: 'label' },
-]);
-
-// filter which referenced docs come back
-const posts = await Post.find().populate({
-  path: 'comments',
-  match: { approved: true },
-  options: { sort: { createdAt: -1 }, limit: 5 },
-});
-
-// only some posts need it
-const post = await Post.findById(id).populate('author');
+Order.find().populate({ path: 'customer', match: { city: 'Bremen' } })
 ```
 
-`populate` works on documents and on queries, and is chainable.
+This doesn't return "orders from Bremen". It returns **all** the orders, and for the others, `customer` is `null`. If you want to select by a field of the customer, you need `$lookup`, or you fetch the customers first.
 
-## What populate actually runs
+## 5. The other direction
 
-```
-Post.find().populate('author')
-   ├── db.posts.find({})                                  → 10 posts
-   └── db.users.find({ _id: { $in: [id1, id2, id3] } })    → matching users
-```
-
-Two round trips, regardless of how many posts — provided the referenced ids are
-indexed (they are, since `_id` is). That is why populate is not the N+1 problem,
-and why `for` + `await` is.
-
-## Deep populate and its cost
+The customer doesn't know which orders they have, and that's right (the list would only ever grow). For reading, you can still make it look that way:
 
 ```js
-Post.find().populate({
-  path: 'author',
-  populate: { path: 'company', select: 'name' },
-});
+customerSchema.virtual('orders', { ref: 'Order', localField: '_id', foreignField: 'customer' });
+
+await Customer.findById(id).populate({ path: 'orders', options: { sort: { createdAt: -1 }, limit: 10 } });
 ```
 
-Each level is another query. Three levels deep across a 500-item list is where
-populate starts costing more than a relational join would.
+Two things to think of: an **index** on `customer` in the orders, and a `limit`.
 
-## Virtual populate (references stored on the *other* side)
+⚠️ If you load **several** customers like this, `limit: 10` applies to all of them together. For "10 for each one", it's called `perDocumentLimit: 10`.
 
-Sometimes the child holds the parent id (comments know their post), but you want
-`post.comments`:
+## 6. Or just copy it?
+
+If you show the name of the customer 1,000 times a day and it hardly ever changes, you can put it into the order: `customer: { id, name }`. One query, no `populate`.
+
+The price: if Ada changes her name, it's still the old one in 200 orders. Three kinds of copies:
+
+| | |
+|---|---|
+| **must** stay old | price and name of a product in an order |
+| may be old | the display name next to a comment |
+| must never be old | rights, account balance. **Never copy** |
+
+For the second kind, you need something that updates it, for example a [job](../../Production/24-background-jobs-and-queues/) after each change of name.
+
+## 7. When it becomes too much (For later)
 
 ```js
-postSchema.virtual('comments', {
-  ref: 'Comment',
-  localField: '_id',
-  foreignField: 'post',
-});
-
-postSchema.set('toJSON', { virtuals: true });
-
-// usage — identical to a real array
-const post = await Post.findById(id).populate('comments');
+Order.find().populate({ path: 'customer', populate: { path: 'company', populate: 'country' } })
 ```
 
-This is the idiomatic pattern for one-to-many where the child is large or
-independently updated: store the id once, expose the "array" as a virtual.
+Four queries, one after the other, and everything's put together in your program. If you do this often, your data has many connections. That's not bad, but it's a job for [a database with `JOIN`](../15b-postgresql-prisma/02-tables-relationships-joins.md).
 
-## Embed or reference — the decision
+## Practice
 
-```
-Is the child bounded (a handful, or a hard max)?
-├── no  → reference (a comment stream, an activity log)
-└── yes
-     ├── is it always read with the parent?  → embed
-     └── is it queried/updated on its own?   → reference
-```
+A forum: threads, posts, people. A page shows one thread with 20 posts, each with the name and picture of the author, and "372 posts by this person".
 
-| Signal | Embed | Reference |
-|---|---|---|
-| Read pattern | always fetched with parent | fetched alone or in other views |
-| Size | bounded (≤ a few hundred) | unbounded / thousands |
-| Update pattern | updated with parent | updated independently, often |
-| Sharing | belongs to exactly one parent | shared across parents |
-| Atomicity | one document write is atomic | needs a transaction |
-| Duplication | duplicates data if shared | single source of truth |
+How do you store it, and how many queries does the page need?
 
-A blog post with 5 tags → embedded ids or embedded strings. A post with 4,000
-comments → reference, and paginate them.
+<details>
+<summary>Answer</summary>
 
-## `select` and `lean` with populate
+- Posts in a collection of their own (a thread can become endless), with pointers to `thread` and `author`, and an index on `{ thread: 1, _id: 1 }`.
+- `postCount` **stored** on the person, counted up with `$inc` for each new post. Counting each time would be 20 more queries.
+- Name and picture: `populate('author', 'name picture postCount')`.
 
-```js
-const posts = await Post.find()
-  .populate({ path: 'author', select: 'name -_id' })   // never ship password hashes
-  .lean();
-```
+Three queries: the thread, 20 posts, their authors. If you copy the name and the picture into each post, two. I'd start with `populate` and only copy when measurements show that it's needed.
 
-Two rules:
+And if an author deletes their account? `post.author?.name ?? 'deleted'`.
 
-1. **Always `select`** what the client needs. `populate('author')` on a `User`
-   model will happily ship `passwordHash` if it is a normal field.
-2. `lean()` still works with populate — the populated values become plain
-   objects.
-
-## Missing references
-
-If the referenced document was deleted, `populate` leaves the field `null`:
-
-```js
-const post = await Post.findById(id).populate('author');
-post.author   // null  — not an error, not undefined
-```
-
-That is correct behaviour and worth handling in serialisation:
-
-```js
-res.json({ ...post.toJSON(), author: post.author ?? { name: '[deleted user]' } });
-```
-
-Dangling refs are the document-model analogue of a nullable foreign key — except
-the database will not stop you from creating them. If that matters, you want a
-relational database (see [14/02](../14-data-persistence-concepts/02-sql-vs-nosql.md)).
-
-## When not to populate
-
-- **Reporting/aggregation** — use `$lookup` in an aggregation pipeline, or keep
-  the data denormalised.
-- **Hot lists** — expensive per request; consider caching the resolved shape or
-  storing a small denormalised summary (`authorName`) next to the id and keeping
-  it in sync deliberately.
-- **Anything in a loop** — `for (const p of posts) await p.populate(...)` is
-  N+1 with extra steps.
-
-## Pitfalls
-
-- **Populating inside a loop** — `for (const p of posts) await p.populate(...)`
-  is N+1 with extra steps. Populate on the query, once.
-- **No `select`** — populated documents arrive with every field, including
-  anything you would never ship, like a password hash.
-- **Deep populate on a list** — each nesting level is another query per request;
-  three levels on 500 rows is where it becomes the bottleneck.
-- **Assuming populate guarantees a reference** — a deleted target yields `null`,
-  and nothing in MongoDB prevents dangling refs.
-- **`populate` vs `$lookup`** — populate runs in the driver (two round trips and
-  in-memory matching); `$lookup` runs in the server. For reporting, prefer the
-  aggregation pipeline.
-- **Embedding unbounded arrays** to avoid populating — the 16 MB document limit
-  is a hard wall, and it arrives without warning.
+</details>
 
 ## Cheat sheet
 
 ```
-schema    author: { type: ObjectId, ref: 'User' }
-
-populate  .populate('author')
-          .populate([{ path: 'author', select: 'name' },
-                     { path: 'tags', options: { sort: { label: 1 } } }])
-          nested: { path: 'author', populate: { path: 'company' } }
-
-virtual   postSchema.virtual('comments', { ref: 'Comment',
-                                           localField: '_id', foreignField: 'post' })
-
-cost      2 queries per populated path (not N+1)
-          + 1 per nesting level — watch deep populate on lists
-
-safety    always select: 'name email' — populated docs expose every field
-          deleted ref → null, and the DB will not prevent dangling refs
-
-embed     bounded, owned, read together
-reference shared, unbounded, independently updated
+populate('customer', 'name')    a second query, not a JOIN. Always with fields
+never in a loop
+deleted → null                  order.customer?.name
+match in populate               doesn't select the orders!
+virtual with foreignField       the other direction. Index + limit (perDocumentLimit)
+copies: may they be old? who updates them?
+nested several times            → rather SQL
 ```
 
 ---
 
-[← 06. Schema Methods & Statics](./06-methods-and-statics.md) · [15 index](./README.md) · **Next:** [15b. PostgreSQL + Prisma](../15b-postgresql-prisma/) →
+[← 06. Methods, virtuals, hooks](./06-methods-and-statics.md) · [15 index](./README.md) · **Next topic:** [16. Connecting the database to Express](../../Express/16-database-to-express/) →

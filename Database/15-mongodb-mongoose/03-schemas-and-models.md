@@ -1,217 +1,155 @@
 # 03. Schemas & Models
 
-> A schema is the shape contract. A model is the class you actually use. Get
-> this file right and most of your validation bugs never exist.
+> "MongoDB has no schema." It does. Either it's in one file, or it's in the heads of five people who each remember something different.
 
-> **Verification:** everything in this note ran against `mongoose@9.11.4`
-> without a MongoDB server — schema definition, casting, defaults, validation
-> and `toJSON` are pure client-side behaviour.
+**New to this?** Sections 1 to 3.
 
-## Schema → Model
+## 1. Describe what a document looks like
 
 ```js
-// src/models/task.model.mjs
 import mongoose from 'mongoose';
+const { Schema, model } = mongoose;
 
-const taskSchema = new mongoose.Schema({
-  title:    { type: String, required: [true, 'title is required'], trim: true, maxlength: 120 },
-  done:     { type: Boolean, default: false },
-  priority: { type: String, enum: ['low', 'normal', 'high'], default: 'normal' },
-}, { timestamps: true, versionKey: false });
+const productSchema = new Schema({
+  name:  { type: String, required: true, unique: true, trim: true },
+  cents: { type: Number, required: true, min: 1 },
+  stock: { type: Number, default: 0, min: 0 },
+  kind:  { type: String, enum: ['drink', 'dishes'], default: 'dishes' },
+  details: { type: Map, of: String },          // different for each one: colour, litres, …
+}, { timestamps: true });
 
-export const Task = mongoose.model('Task', taskSchema);
+export const Product = model('Product', productSchema);
 ```
 
-| Concept | What it is |
-|---|---|
-| **Schema** | a description of fields, types, defaults, validators |
-| **Model** | a compiled constructor — `Task` — with query statics (`Task.find`) |
-| **Document** | an instance returned by the model — `new Task({...})` |
-| **Collection** | where documents land; auto-pluralised: `Task` → `tasks` |
+- **Schema**: the plan.
+- **Model** (`Product`): the workshop. With it, you search and create. The collection is called `products`: Mongoose makes it plural and small by itself.
+- **Document**: one product.
 
-Check the mapping quickly:
+`timestamps: true` adds `createdAt` and `updatedAt`. Always switch it on. One day, you'll want to know "since when?".
 
-```js
-Task.modelName;      // 'Task'
-Task.collection.name // 'tasks'
-```
+⚠️ **All of this only exists in your program.** MongoDB itself knows nothing of it. Whoever writes past Mongoose (another app, a script, `mongosh`) can store anything.
 
-## Schema types
+## 2. It converts
 
-| Schema type | JS result | Notes |
+Mongoose doesn't just check, it also **converts** first. Mostly that's practical:
+
+| You give | Field | You get |
 |---|---|---|
-| `String` | `string` | `trim`, `lowercase`, `uppercase`, `match` |
-| `Number` | `number` | `min`, `max`; no int/float distinction |
-| `Boolean` | `boolean` | cast from `"true"`, `"false"`, `1`, `0` |
-| `Date` | `Date` | `min`/`max` dates, `default: Date.now` |
-| `ObjectId` | `ObjectId` | `ref` for populate |
-| `Buffer` | `Buffer` | binary (small blobs; use GridFS/S3 for files) |
-| `Mixed` | anything | `mongoose.Schema.Types.Mixed` — **unvalidated**, avoid |
-| `Array` / `[String]` | `Array` | `default: []` recommended |
-| `Map` | `Map` | dynamic keys |
-| `Decimal128` | `Decimal128` | money |
-| `UUID` | `UUID` | driver support |
+| `'  CEM@Example.com'` | `String, lowercase, trim` | `'cem@example.com'` |
+| `'42'` | `Number` | `42` |
+| `'yes'`, `'1'`, `'true'` | `Boolean` | `true` |
 
-## Casting — the feature that surprises people
+And sometimes it isn't:
 
-Mongoose **casts** inputs to the declared type before validating. Run this with
-no database:
+| You give | Field | You get |
+|---|---|---|
+| `''` | `Number` | `null` |
+| `true` | `Number` | `1` |
+| `true` | `String` | `'true'` |
+| `'2027-02-30'` | `Date` | **March 2** |
+| `'on'` (an HTML tick box) | `Boolean` | an error |
+
+No error for February 30! So don't rely on this for what comes from outside. [Check it at the door](../../Express/16-database-to-express/04-data-validation-zod-joi.md), with zod for instance. There, `z.iso.date()` knows the calendar.
+
+## 3. What belongs in a schema?
+
+| | |
+|---|---|
+| `required: true` | must be there. An empty text `''` doesn't count either |
+| `default: …` | if nothing's given |
+| `enum: [...]` | only these |
+| `unique: true` | ⚠️ creates an **index**, doesn't check. See below |
+| `index: true` | for fields you search by |
+| `select: false` | only comes along if you ask for it. For passwords! |
+| `immutable: true` | can't be changed afterwards |
+| `ref: 'Customer'` | what the pointer points to. See [populate](./07-populate.md) |
+
+Lists are empty by default (`[]`), you don't have to write `default: []`.
+
+⚠️ **With `default: Date.now()`, all documents get the same time**: the moment your server started. Without the brackets, it's right: `default: Date.now`. The same trap as in [Python with `def f(list=[])`](../../Languages/).
+
+**Money**: `Number`, in cents. A field called `type` is a special case, because Mongoose uses this word itself: `type: { type: String }`.
+
+## 4. ⚠️ `unique` can silently not work
+
+`unique: true` tells Mongoose to create an index when connecting. In the background. If there are already doubles in the collection, that fails:
+
+```
+MongoServerError 11000: Index build failed: … E11000 duplicate key error
+```
+
+And if you don't look, you'll never find out. Your schema says `unique`, and there are two Adas.
 
 ```js
-const u = new User({ name: '  Ada  ', email: '  ADA@X.IO ', age: '42' });
-await u.validate();
-console.log(u.name, u.email, u.age, u.role);
-// "Ada" "ada@x.io" 42 "user"
+await Customer.init();             // waits, and throws the error if it failed
 ```
 
-- `"  Ada  "` → trimmed by `trim: true`
-- `"  ADA@X.IO "` → `"ada@x.io"` by `lowercase: true` + `trim: true`
-- `"42"` → `42` (a number) because the path is `Number`
-- `role` was absent → default `"user"`
+For real projects, it's better to switch off the automatic (`autoIndex: false`), and to create indexes in a [migration](../15b-postgresql-prisma/04-prisma-schema-and-migrations.md) or a script. On a big collection, an index is also a lot of work, and you don't want that at the moment your server starts.
 
-Casting cuts both ways:
-
-- it makes HTTP input (always strings) painless
-- it can **silently change data** — `"42abc"` on a Number path becomes a
-  `CastError`, but `true` on a String path becomes `"true"`
-- disabling it is per-path: `{ type: Number, cast: false }`
-
-## Validation, at a glance
-
-From the same schema, invalid input produces a `ValidationError` whose
-`errors` object is keyed by path:
+## 5. Inside, with a plan of its own
 
 ```js
-try {
-  await new User({}).validate();
-} catch (err) {
-  console.log(err.name);                       // ValidationError
-  for (const [path, e] of Object.entries(err.errors)) console.log(path, '→', e.message);
-}
-```
-
-Measured:
-
-```
-name: Path `name` is required.
-email: email is required
-```
-
-Full matrix in [05. Validation](./05-validation.md).
-
-> Mongoose 9: `validateSync()` is deprecated. Use `await doc.validate()`.
-
-## Important schema options
-
-```js
-new mongoose.Schema({ /* fields */ }, {
-  timestamps: true,        // adds createdAt / updatedAt, maintained by Mongoose
-  versionKey: false,       // drops the __v field
-  collection: 'tasks',     // override the auto-pluralised name
-  strict: true,            // drop fields not in the schema (default)
-  strictQuery: true,       // drop unknown paths in filters
-  minimize: false,         // keep empty objects
-  toJSON: { virtuals: true },
+const orderSchema = new Schema({
+  customer: { type: Schema.Types.ObjectId, ref: 'Customer', required: true, index: true },
+  items: {
+    type: [new Schema({
+      product: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+      name:    { type: String, required: true },
+      cents:   { type: Number, required: true },
+      pieces:  { type: Number, required: true, min: 1 },
+    }, { _id: false })],
+    validate: { validator: (items) => items.length > 0 && items.length <= 100, message: 'between 1 and 100 lines' },
+  },
 });
 ```
 
-| Option | Default | Why you would change it |
-|---|---|---|
-| `timestamps` | `false` | almost always turn on; saves manual `Date.now()` |
-| `versionKey` | `__v` present | `false` for cleaner API output |
-| `strict` | `true` | `false` lets arbitrary fields in — usually a mistake |
-| `toJSON.virtuals` | `false` | include computed fields like `fullName` |
-| `_id` | `true` | `false` on subdocuments that do not need ids |
+- `_id: false`: otherwise every line gets a number of its own that nobody needs.
+- **Always set a maximum** for lists. That's your protection against the document that only ever grows.
 
-## Nested objects vs subdocuments vs references
+`Schema.Types.Mixed` ("anything goes") switches everything off: no checking, and Mongoose doesn't even notice if you change something inside (`doc.markModified('field')`). Usually, a `Map` is what you're looking for.
 
-```js
-// 1. Nested object — plain data, no schema of its own
-address: { city: String, zip: String }
+## 6. The schema changes, the data don't (For later)
 
-// 2. Subdocument — its own schema, gets _id and its own validation
-comments: [commentSchema]
+You add `required: true` for `phone`. The 10,000 old customers don't have a phone number. What happens?
 
-// 3. Reference — an id pointing at another collection
-author: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true }
-```
+- **Reading**: works. `customer.phone` is `undefined`.
+- **Changing with `save()`**: may fail, although the person only changed their name.
 
-```
-EMBED (1 or 2)                          REFERENCE (3)
-post ──► comments[]                     post ──► author: ObjectId ──► User
-one read gets everything                two reads (or populate)
-bounded, owned by the parent            shared, large, independently updated
-```
+There's no `ALTER TABLE` that forces you to think about it. So do it by yourself, in three steps: optional → fill in the old ones with `updateMany` → required. The same as [with SQL](../15b-postgresql-prisma/04-prisma-schema-and-migrations.md), except that nobody stops you.
 
-Rule of thumb: **embed what you always read together and what cannot grow
-without bound; reference everything else.** Details and trade-offs in
-[07. Populate](./07-populate.md).
-
-## Model compilation — the "already compiled" error
+If you want the database itself to know rules, that works too:
 
 ```js
-// OverwriteModelError: Cannot overwrite `Task` model once compiled.
+await db.createCollection('products', { validator: { $jsonSchema: {
+  required: ['cents'], properties: { cents: { bsonType: 'int', minimum: 1 } },
+} } });
+// insertOne({ cents: -5 }) → MongoServerError 121: Document failed validation
 ```
 
-Happens when a model file is imported twice with different module paths, or on
-hot reload. The guard:
+This applies to everybody, no matter which program they come with.
 
-```js
-export const Task = mongoose.models.Task ?? mongoose.model('Task', taskSchema);
-```
+## In your language
 
-## Writing less boilerplate
-
-```js
-const baseOptions = { timestamps: true, versionKey: false, toJSON: { virtuals: true } };
-
-const taskSchema = new mongoose.Schema({
-  title:    { type: String, required: [true, 'title is required'], trim: true },
-  done:     { type: Boolean, default: false },
-  priority: { type: String, enum: ['low', 'normal', 'high'], default: 'normal' },
-  owner:    { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-}, baseOptions);
-```
-
-Notes on real schemas:
-
-- `required: true` on a Boolean means "must be present", so `done` defaults to
-  `false` rather than being required.
-- `enum` on a String gives you `"root is not a valid role"` — verified message.
-- `maxlength` on a String is a validator; it does **not** truncate.
-- Arrays: `tags: { type: [String], default: [] }` — without `default` you get
-  `undefined` and `.push()` throws.
-
-## Pitfalls
-
-- **`unique: true` is an index, not a validator.** It surfaces as a
-  duplicate-key error (code `11000`) at write time, not in `err.errors`.
-- **Forgetting `default: []`** on arrays, then calling `doc.tags.push(...)`.
-- **`Mixed`** — no casting, no validation, and `.save()` will not detect changes
-  to nested keys; call `doc.markModified('field')`.
-- **Naming a field `type`** — `{ type: { type: String } }` works, but any field
-  called `type` needs that nested form; this trips everyone once.
-- **Storing derived data without a plan to update it** (e.g. `postCount`).
-- **Deeply nested documents** — MongoDB indexes on nested paths work, but query
-  ergonomics and updates get painful. Two levels is usually the limit.
+| | |
+|---|---|
+| TypeScript | `InferSchemaType<typeof productSchema>` makes a type of the schema |
+| Python | Beanie or MongoEngine (with Pydantic) |
+| Java | Spring Data MongoDB, `@Document` |
+| C# | the official driver with classes, or Entity Framework |
+| Go | the official driver with `bson:"name"` on the fields. No checking included |
 
 ## Cheat sheet
 
 ```
-new mongoose.Schema({ field: { type, required, default, trim, lowercase,
-                               enum, min, max, minlength, maxlength,
-                               match, validate, ref } }, opts)
-mongoose.model('Task', taskSchema)          → collection 'tasks'
-
-opts   timestamps · versionKey · collection · strict · toJSON.virtuals
-
-casting   "42" → 42 · "  ADA@X.IO " → "ada@x.io" · absent → default
-guards    mongoose.models.Task ?? mongoose.model('Task', schema)
-
-embed     bounded, always read together, owned by parent
-reference shared, unbounded, independently updated  → { ref: 'User' }
+new Schema({ … }, { timestamps: true })   →   model('Product', schema)
+converts first, then checks. '' → null, Feb 30 → March 2
+default: Date.now        without ()
+unique = index           await Model.init() shows whether it worked
+select: false            for passwords
+lists: validate a maximum
+everything applies only in your program, unless $jsonSchema
 ```
 
 ---
 
-[← 02. Connecting with Mongoose](./02-connecting-with-mongoose.md) · [15 index](./README.md) · **Next:** [04. CRUD with Mongoose](./04-crud-with-mongoose.md) →
+[← 02. Connecting](./02-connecting-with-mongoose.md) · [15 index](./README.md) · **Next:** [04. Reading and writing](./04-crud-with-mongoose.md) →

@@ -1,216 +1,165 @@
 # 01. MongoDB Basics & Setup
 
-> A database of JSON-ish documents. No tables, no rows, no joins by default —
-> and fewer safety nets than you are used to.
+> In SQL you ask: "How is this connected?" In MongoDB you ask: "What do I read together?" Whoever keeps designing tables here gets the disadvantages of both.
 
-## The vocabulary
+**New to this?** Sections 1 to 4.
 
-| MongoDB | Relational equivalent | Notes |
-|---|---|---|
-| Database | Database | A server hosts many |
-| Collection | Table | A group of documents; no enforced shape |
-| Document | Row | A single object, max 16 MB |
-| Field | Column | Can itself be a nested object or array |
-| `_id` | Primary key | Auto-generated if omitted |
-| Index | Index | Explicitly created (Mongoose helps) |
-| — | `JOIN` | Embedding, `populate()` or `$lookup` |
+## 1. Folders instead of card indexes
 
-```
-mongodb://localhost:27017/shop
-   │          │         │      └── database
-   │          │         └── default database
-   │          └── host:port
-   └── scheme
-```
+| SQL | MongoDB |
+|---|---|
+| table | collection |
+| row | document |
+| column | field |
+| `id` | `_id` |
+| `JOIN` | either inside already, or `populate` |
 
-## What a document looks like
+A document looks like JSON and may contain lists and objects:
 
 ```js
 {
-  _id: ObjectId("65f1c0a2b7e4d3a1c8f9e012"),
-  title: "Write docs",
-  done: false,
-  priority: "high",
-  tags: ["docs", "writing"],            // array of strings
-  author: { name: "Ada", email: "ada@x.io" },   // embedded object
-  comments: [                            // array of subdocuments
-    { body: "nice", at: ISODate("2026-11-01T10:00:00Z") }
+  _id: ObjectId('6b354be96cc1f0c04b99a980'),
+  customer: ObjectId('6b354be96cc1f0c04b99a97e'),          // a pointer to another document
+  items: [                                                  // a list, right inside
+    { product: ObjectId('…'), name: 'tea', cents: 500, pieces: 2 },
+    { product: ObjectId('…'), name: 'cup', cents: 900, pieces: 1 }
   ],
-  createdAt: ISODate("2026-11-01T09:59:00Z")
+  createdAt: ISODate('2026-12-30T18:20:42Z')
 }
 ```
 
-Three things to internalise:
+Two orders in the same collection may look completely different. That's freedom, and it's also why [Mongoose](./03-schemas-and-models.md) exists.
 
-1. **Related data can live inside the document.** That is why reads are fast —
-   one lookup returns the whole tree.
-2. **Arrays are first-class.** Ordering, nesting, and arrays of objects are all
-   normal.
-3. **Nothing here is enforced by the server** unless you add schema validation.
-   `done` could be a string in the next document.
+## 2. The big question: inside, or a pointer?
 
-## BSON types you will actually meet
+```mermaid
+flowchart TD
+  a{{"does it make sense<br/>without the other?"}} -->|"no"| b{{"can it grow<br/>without limit?"}}
+  a -->|"yes"| r["<b>pointer</b><br/>its own collection"]
+  b -->|"no"| i["<b>inside</b>"]
+  b -->|"yes"| r
+  class i good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+```
 
-JSON has no dates, no binary, no integers distinct from floats. MongoDB stores
-**BSON**, which does:
-
-| BSON type | JS value | Gotcha |
+| | Inside or pointer? | Why |
 |---|---|---|
-| `ObjectId` | `new ObjectId()` | not a string — compare with `.equals()` or `.toString()` |
-| `Date` | `Date` | stored as UTC ms; always send ISO strings over HTTP |
-| `Int32` / `Int64` / `Double` | `number` | `Int64` loses precision past 2^53 — use `Long`/`Decimal128` for money |
-| `Decimal128` | `Decimal128` | the correct choice for currency |
-| `String` | `string` | UTF-8 |
-| `Object` | `object` | embedded document |
-| `Array` | `Array` | can mix types (don't) |
-| `Null` | `null` | distinct from "missing field" |
+| the lines of an order | inside | meaningless without the order, and there are few |
+| the customer of an order | pointer | has a life of their own |
+| addresses of a customer | inside | few, always read with them |
+| comments on a video | pointer | there could be a million |
+| name and price in the order | **copied** | that's what it was called and cost on that day |
 
-> "Missing field" and `null` behave differently in queries (`{x: null}` matches
-> both, `{x: {$exists: false}}` matches only the former). This distinction
-> causes real bugs; prefer explicit `null`.
+⚠️ **A document may have at most 16 MB.** I tried it: `object to insert too large. size in bytes: 17000030, max size: 16777216`. That sounds like a lot, but `comments: [...]` in a popular video gets there. And long before that, it's slow, because the whole document is read and written each time. This is the most frequent design mistake with MongoDB: **a list that only ever grows.**
 
-## `_id` and ObjectId
+An order, by the way, is saved in one go: either with all its lines, or not at all. In SQL, you needed a transaction for that.
 
-If you do not supply `_id`, the driver generates an `ObjectId`: 12 bytes made of
+## 3. `_id` isn't a text
 
-```
-4 bytes  timestamp (seconds)   ← creation time, free
-5 bytes  random per process
-3 bytes  incrementing counter
-```
-
-Consequences worth knowing:
-
-- `_id` is roughly time-ordered, which is why it makes a decent default sort key
-- you can extract creation time: `doc._id.getTimestamp()`
-- it is **not** a UUID; do not expose it as a security token
-- comparing `doc._id === "65f1..."` is always false — use `doc._id.equals(id)`
-  or `String(doc._id)`
-
-## Setting up MongoDB
-
-### Option A — Docker (recommended for development)
-
-```bash
-docker run -d --name mongo \
-  -p 27017:27017 \
-  -v mongo-data:/data/db \
-  mongo:7
-
-docker logs -f mongo        # wait for "Waiting for connections"
-```
-
-The volume is what makes it a database rather than a scratchpad: without
-`-v`, `docker rm` deletes everything.
-
-### Option B — MongoDB Atlas (free tier, no local install)
-
-1. Create a free M0 cluster at <https://cloud.mongodb.com>
-2. **Database Access** → add a user (username + password)
-3. **Network Access** → add your IP, or `0.0.0.0/0` for a throwaway dev cluster
-4. **Connect → Drivers** → copy the `mongodb+srv://…` string
-
-```
-mongodb+srv://<user>:<password>@cluster0.ab1cd.mongodb.net/shop?retryWrites=true&w=majority
-```
-
-Two Atlas-specific traps:
-
-- The password must be **URL-encoded** if it contains `@ : / ? # [ ] %`.
-  `p@ss` becomes `p%40ss`.
-- The database name goes **before** the `?`, not in the query string.
-
-### Option C — local install
-
-Follow the platform packages (`brew tap mongodb/brew && brew install mongodb-community`,
-or the official apt repo), then `brew services start mongodb-community` /
-`sudo systemctl start mongod`. This is the least reproducible option; prefer
-Docker unless you have a reason.
-
-## The connection string, decoded
-
-```
-mongodb://user:pass@host1:27017,host2:27017/shop?replicaSet=rs0&authSource=admin&retryWrites=true&w=majority
-└──┬───┘ └───┬───┘ └──────┬──────────────┘ └─┬┘ └──────────────┬─────────┘
- scheme   credentials    hosts + port      database          options
-```
-
-| Option | Meaning |
-|---|---|
-| `authSource` | which database holds the user (often `admin`) |
-| `replicaSet` | required for transactions and change streams |
-| `retryWrites` | driver retries a transient failed write once |
-| `w=majority` | write concern: acknowledge after a majority persisting |
-| `tls=true` | required by most hosted providers |
-| `directConnection=true` | bypass topology discovery (single-node dev) |
-
-Use `mongodb+srv://` for Atlas: it resolves SRV DNS records to the host list.
-
-## Inspecting the database
-
-`mongosh` is the shell:
+If you don't give one, a document gets an `ObjectId`: 12 bytes, written as 24 characters. The first ones are the time of creation, so sorting by `_id` nearly means sorting by age.
 
 ```js
-use shop
-db.tasks.insertOne({ title: "write docs", done: false })
-db.tasks.find({ done: false }).limit(5).sort({ createdAt: -1 })
-db.tasks.countDocuments({})
-db.tasks.createIndex({ title: 1 }, { unique: true })
-db.tasks.getIndexes()
-db.tasks.explain("executionStats").find({ title: "write docs" })
-show collections
+order.customer === '6b354be96cc1f0c04b99a97e'         // false, always!
+order.customer.equals('6b354be96cc1f0c04b99a97e')     // true
+String(order.customer) === '6b354be96cc1f0c04b99a97e' // true
 ```
 
-`explain("executionStats")` is the equivalent of SQL's `EXPLAIN`. Look at
-`totalDocsExamined` vs `nReturned`: if they differ wildly, you are missing an
-index.
+⚠️ The first line is a nasty one when checking rights: `if (order.customer !== req.user.id)` is **always** true. So nobody gets in, somebody "repairs" it by taking out the check, and now everybody gets in.
 
-MongoDB Compass (the GUI) and `mongosh` are both optional, but you will want one
-of them the first time a document looks wrong.
+An `ObjectId` can be guessed more easily than you'd think, because time and a counter are in it. So it's no secret. [Check who's allowed](../../Security/19-authentication-and-authorization/04-who-may-do-what.md).
 
-## The mindset shift
+## 4. Start it
 
-In SQL you design tables and let queries assemble shape. In Mongo you design
-**the read**. Concretely:
+```yaml
+services:
+  db:
+    image: mongo:8
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports: ["127.0.0.1:27018:27017"]
+    volumes: ["mongo-data:/data/db"]
+```
 
-- if the UI shows a post with its comments, store the comments inside the post
-- if a comment is edited independently, by many users, and needs its own
-  permissions, do **not** embed it — reference it
+The complete file with the start-up check is in [`examples/`](./examples/compose.yaml).
 
-That decision (embed vs reference) is the whole modelling skill, and it is the
-subject of [07. Populate](./07-populate.md).
+**What's `--replSet`?** Normally, MongoDB runs on three servers that copy from each other: a *replica set*. Transactions only work with that. For learning, one server is enough, but it has to believe it's a group of one. Without it, you get this for the first transaction, which nobody understands:
 
-## Pitfalls
+```
+This MongoDB deployment does not support retryable writes. Please add retryWrites=false …
+```
 
-- **16 MB document limit** — unbounded arrays (one element per request) will hit
-  it. If it can grow without limit, reference it.
-- **No transactions on a standalone server** — transactions require a replica
-  set. Docker single-node with `--replSet rs0` counts; a plain `mongod` does not.
-- **Case-sensitive collection names** — `tasks` ≠ `Tasks`; pick a convention
-  (Mongoose pluralises model `Task` → collection `tasks`).
-- **Assuming unique means validated** — a unique index produces a duplicate-key
-  error at write time, not a friendly validation message.
-- **Leaving Atlas network access open** in anything that matters.
-- **Storing dates as strings** — you lose range queries and sorting. Store
-  `Date`, serialise to ISO on the way out.
+(The advice in it doesn't help, by the way. What's missing is the replica set.)
+
+⚠️ **There's no password here.** For your own computer, with `127.0.0.1:` in front of the port, that's fine. On a server it's a catastrophe: tens of thousands of open MongoDBs have been emptied by programs that search the internet for them, with a ransom note left behind. So online: a password (`MONGO_INITDB_ROOT_USERNAME` and `…_PASSWORD`), and not reachable from outside.
+
+**Without Docker:** [MongoDB Atlas](https://www.mongodb.com/atlas) has a free database online. You get an address with `mongodb+srv://`. If the connection doesn't work, nearly always one of these is the reason: your IP address isn't allowed yet, or there are special characters in the password (`@` → `%40`). Don't allow `0.0.0.0/0` (everybody) for anything real.
+
+## 5. Look around
+
+```console
+$ docker compose exec db mongosh shop
+shop> db.orders.findOne()
+shop> db.products.find({ cents: { $lt: 1000 } }).sort({ cents: -1 })
+shop> db.products.find({ 'details.colour': 'green' })
+shop> db.orders.find({ 'items.name': 'cup' })
+```
+
+You ask with an object that looks like the thing you're looking for. With a dot, you get into the inside, even into lists.
+
+| | |
+|---|---|
+| `$lt`, `$gte`, `$ne` | less, at least, not equal |
+| `$in: ['a', 'b']` | one of them |
+| `$or: [{…}, {…}]` | one or the other |
+| `$exists: true` | the field is there |
+
+⚠️ `{ city: null }` finds documents where `city` is `null` **and** those where it's missing.
+
+## 6. Indexes here as well
+
+20,000 documents, search by name:
+
+| | Documents looked at |
+|---|---|
+| without an index | 20,000 |
+| with `createIndex({ name: 1 })` | **1** |
+
+```js
+db.customers.find({ name: 'Ada' }).explain('executionStats')
+// COLLSCAN = read everything    IXSCAN = with an index
+```
+
+What you learn about [indexes in PostgreSQL](../22-databases-in-depth/01-indexes-and-query-plans.md) also applies here, nearly word for word, including the order of several fields.
+
+## Practice
+
+Inside, or a pointer? A school: classes, pupils, marks, and the timetable of a class.
+
+<details>
+<summary>Answer</summary>
+
+- **Pupils:** a collection of their own. They change class.
+- **Classes:** a collection of their own, and the pupil has a pointer to the class. Not the other way round with a list in the class: when a pupil moves, you'd have to change two places.
+- **Timetable:** inside the class. It has 40 entries at most, and you always see it as a whole.
+- **Marks:** that depends on what's read. "All the marks of one pupil", a few hundred over the years: possible inside. "All the marks of the last maths test" as well: then better a collection of their own. If in doubt, a pointer.
+
+And honestly: many connections, fixed rules. This school belongs in PostgreSQL.
+
+</details>
 
 ## Cheat sheet
 
 ```
-URI     mongodb://user:pass@host:27017/dbname?authSource=admin
-        mongodb+srv://user:pass@cluster0.xxx.mongodb.net/dbname?retryWrites=true&w=majority
-
-Docker  docker run -d --name mongo -p 27017:27017 -v mongo-data:/data/db mongo:7
-
-Doc     { _id: ObjectId, field: value, nested: {...}, list: [...] }
-        max 16 MB — embed bounded data, reference unbounded data
-
-Shell   mongosh → show dbs · show collections · db.c.find() · explain()
-
-_id     ObjectId is not a string: String(id) / id.equals(x)
-Dates   store Date, send ISO strings, never store formatted text
+collection > document > field
+what do I read together?         that belongs together
+no life of its own, limited      inside
+own life, or unlimited           pointer
+16 MB per document               no lists that only grow
+ObjectId: .equals(), never ===
+--replSet                        or there are no transactions
+127.0.0.1: in front of the port, and online always a password
+explain: COLLSCAN bad, IXSCAN good
 ```
 
 ---
 
-[← 15. MongoDB + Mongoose](./README.md) · **Next:** [02. Connecting with Mongoose](./02-connecting-with-mongoose.md) →
+[← 15 index](./README.md) · **Next:** [02. Connecting](./02-connecting-with-mongoose.md) →

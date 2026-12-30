@@ -1,264 +1,239 @@
 # 04. CRUD with Mongoose
 
-> Create, find, update, delete — plus the four API details you must not
-> improvise: `new: true`, `runValidators`, `select`, and `.lean()`.
+> `Customer.find({ emial: 'bob@example.com' })`. One letter is in the wrong place, and suddenly all the customers match. With a setting that many tutorials recommend.
 
-> **Verification:** the calls below require a live MongoDB server, which the
-> build sandbox did not have. Query *building* is verified (that part is client
-> side); the returned documents and error codes are documented behaviour, not
-> captured transcripts. Reproduce them against your own instance.
+**New to this?** Sections 1 to 4.
 
-## Create
+The output is from [`demo.mjs`](./examples/demo.mjs) and [`traps.mjs`](./examples/traps.mjs).
+
+## 1. The four things
 
 ```js
-import { Task } from '../models/task.model.mjs';
+// create
+const cem = await Customer.create({ name: '  Cem ', email: ' CEM@Example.com' });
+// stored: { name: 'Cem', email: 'cem@example.com', … }
 
-// 1. new + save  → runs full validation, returns the document
-const task = new Task({ title: 'write docs', priority: 'high' });
-await task.save();
-console.log(task._id, task.createdAt);      // _id and timestamps exist now
+// read
+await Customer.findOne({ email: 'ada@example.com' });
+await Customer.findById(id);
+await Product.find({ cents: { $lt: 1000 } }).sort({ cents: -1 }).limit(20);
 
-// 2. static create  → the same thing in one call
-const other = await Task.create({ title: 'review' });
+// change
+await Product.findByIdAndUpdate(id, { $inc: { stock: -1 } }, { returnDocument: 'after', runValidators: true });
 
-// 3. many at once  → one round trip
-const many = await Task.insertMany([{ title: 'a' }, { title: 'b' }]);
+// delete
+await Product.findByIdAndDelete(id);
 ```
 
-| Call | Runs validators | Runs defaults | Notes |
-|---|---|---|---|
-| `new Task(...).save()` | yes | yes | you get the instance back, useful for `task.id` |
-| `Task.create(doc)` | yes | yes | accepts an array too |
-| `Task.insertMany([...])` | yes (with `ordered: true`, partially) | yes | fastest for bulk; **skips middlewares** unless configured |
+| | Finds nothing |
+|---|---|
+| `findOne`, `findById`, `findByIdAndUpdate`, `findByIdAndDelete` | `null` |
+| `find` | `[]` |
+| `updateOne` | `{ matchedCount: 0, … }`, **no error** |
+| `deleteOne` | `{ deletedCount: 0 }`, **no error** |
 
-`insertMany` is deliberately dumber than `save` — it does not run `pre('save')`
-hooks in older versions and errors mid-batch leave earlier documents written
-unless you pass `{ ordered: false }` and handle it.
+⚠️ `find` **without `limit`** gets the whole collection into your memory.
 
-## Read
+⚠️ Without `returnDocument: 'after'`, you get the document **as it was before** the change. In older texts it's called `new: true`; that still works, but there's a warning.
+
+## 2. Two ways to change something
 
 ```js
-// by id — the most common call
-const task = await Task.findById(req.params.id);
+// A: fetch, change, save
+const product = await Product.findById(id);
+product.cents = 550;
+await product.save();                    // sends only { $set: { cents: 550 } }
 
-// filter + projection + sort + pagination
-const tasks = await Task
-  .find({ done: false })
-  .select('title done createdAt')     // projection: only these fields
-  .sort({ createdAt: -1 })
-  .skip(20)
-  .limit(10);
-
-// one document
-const one = await Task.findOne({ title: 'write docs' });
-
-// counts
-const total = await Task.countDocuments({ done: false });
-
-// existence only — cheaper than fetching a document
-const exists = await Task.exists({ title: 'write docs' });   // { _id } | null
+// B: straight in the database
+await Product.updateOne({ _id: id }, { $set: { cents: 550 } }, { runValidators: true });
 ```
 
-The chained methods return a **Query**, not a promise. Two consequences:
-
-```js
-const q = Task.find({ done: false });      // nothing has happened yet
-await q;                                   // now it executes
-```
-
-```js
-// conditionally build a query without a query builder
-const query = Task.find();
-if (req.query.done) query.where('done').equals(req.query.done === 'true');
-if (req.query.q) query.where('title').regex(new RegExp(req.query.q, 'i'));
-const rows = await query.limit(20);
-```
-
-### `.lean()` — the single biggest read optimisation
-
-```js
-const tasks = await Task.find({ done: false }).lean();
-// plain objects: no getters, no virtuals, no .save(), ~2-3× less work
-```
-
-Use it for every list endpoint that only serialises to JSON. Do not use it when
-you need virtuals, instance methods, or to mutate and save.
-
-### Query operators
-
-```js
-await Task.find({ done: { $ne: true } });                 // not true
-await Task.find({ priority: { $in: ['high', 'normal'] } });
-await Task.find({ createdAt: { $gte: since } });          // dates compare fine
-await Task.find({ $or: [{ done: true }, { priority: 'high' }] });
-await Task.find({ title: /docs/i });                       // regex
-await Task.find({ 'author.name': 'Ada' });                 // nested path
-```
-
-## Update
-
-```js
-// findByIdAndUpdate — the workhorse
-const updated = await Task.findByIdAndUpdate(
-  id,
-  { $set: { done: true } },            // update document
-  { new: true, runValidators: true },  // ← both matter
-);
-```
-
-Three flags decide whether this behaves:
-
-| Option | Default | What happens without it |
+| | A: `save()` | B: `updateOne` & co. |
 |---|---|---|
-| `new: true` | `false` | you get the **pre-update** document back |
-| `runValidators: true` | `false` | `enum`, `min`, `maxlength` are **not enforced** |
-| `context: 'query'` | — | custom validators relying on `this` misbehave |
+| Round trips | 2 | 1 |
+| Rules in the schema | always | **only with `runValidators: true`** |
+| `pre('save')` hooks | yes | **no** |
+| If two come at once | see section 4 | correct with `$inc`, `$push`, … |
+
+The commands inside: `$set` (set), `$unset` (remove), `$inc` (count up or down), `$push` (add to a list), `$pull` (take out of a list), `$addToSet` (add if it isn't in there yet).
+
+⚠️ Without `runValidators`, I could store a price of `-5` and the kind `'car'`, although the schema forbids both. Switch it on for the whole program: `mongoose.set('runValidators', true)`.
+
+## 3. ⚠️ Filters that find too much
+
+**A typing mistake.** `emial` instead of `email`, with two customers in the database:
+
+| Setting | Found |
+|---|---|
+| nothing set | 0 |
+| `strictQuery: true` | **2: everybody** |
+| `strictQuery: 'throw'` | `StrictModeError: Path "emial" is not in schema` |
+
+With `true`, Mongoose throws unknown fields out of the filter. What's left is `{}`, and that matches everyone. Imagine a `deleteMany` with this. An earlier version of this note recommended exactly that setting. Take `'throw'`.
+
+**An object instead of a text.** A login:
 
 ```js
-// findOneAndUpdate with a filter that is not an id
-const t = await Task.findOneAndUpdate({ title: 'old' }, { $set: { title: 'new' } }, { new: true });
-
-// updateOne — no document returned, just a result summary
-const r = await Task.updateOne({ _id: id }, { $set: { done: true } });
-// { acknowledged: true, matchedCount: 1, modifiedCount: 1 }
-
-// updateMany / bulk
-await Task.updateMany({ done: true }, { $set: { archived: true } });
+const customer = await Customer.findOne({ email: req.body.email });
 ```
 
-**Use update operators, not replacement objects.** `{ done: true }` in an
-update is treated as `$set` by `findByIdAndUpdate`, but a raw replacement
-document would wipe fields you did not mention. Be explicit:
+The visitor doesn't send a text but this:
+
+```json
+{ "email": { "$ne": null } }
+```
+
+"Any email that isn't `null`." Found: Ada. Do the same with a reset code (`{ code: { $ne: null } }`), and you're in somebody else's account.
+
+```mermaid
+flowchart LR
+  a["{ email:<br/>{ $ne: null } }"] --> b["findOne"] --> c["Ada.<br/>The first one"]
+  a --> d["sanitizeFilter<br/>or zod"] --> e["error"]
+  class c bad
+  class e good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
+1. **[Check the input](../../Express/16-database-to-express/04-data-validation-zod-joi.md)**: `email: z.email()`. An object doesn't get through there in the first place. That's the lock you always need.
+2. As a second lock, `sanitizeFilter` for queries with something from outside:
+   ```js
+   await Customer.findOne({ email: req.body.email }).setOptions({ sanitizeFilter: true });
+   // CastError: Cast to string failed for value "{ '$ne': null }"
+   ```
+
+⚠️ `mongoose.set('sanitizeFilter', true)` for the whole program is often recommended. But then your **own** commands are refused as well: `find({ cents: { $lt: 1000 } })` ended with a `CastError`. If you want it, you have to mark each of your own: `{ cents: mongoose.trusted({ $lt: 1000 }) }`.
+
+It's the MongoDB version of [SQL injection](../../Security/20-api-security/01-injection.md). "NoSQL has no injection" is wrong.
+
+## 4. ⚠️ If two come at the same time
+
+The last pot, ten people:
 
 ```js
-{ $set:   { done: true } }
-{ $unset: { archived: '' } }
-{ $inc:   { views: 1 } }
-{ $push:  { tags: 'new' } }
-{ $pull:  { tags: 'old' } }
-{ $addToSet: { tags: 'unique' } }
+// ❌ look first, then save
+const pot = await Product.findById(id);
+if (pot.stock < 1) throw new Error('sold out');
+pot.stock -= 1;
+await pot.save();
+
+// ✅ in one step
+const pot = await Product.findOneAndUpdate(
+  { _id: id, stock: { $gt: 0 } },
+  { $inc: { stock: -1 } },
+);
+if (!pot) throw new Error('sold out');
 ```
 
-> ⚠️ `findByIdAndUpdate` with an **empty** update object returns the document
-> unchanged and reports success. Guard against `{}` in your validation layer —
-> this is exactly the bug that showed up in the Express app in
-> [topic 16](../../Express/16-database-to-express/04-data-validation-zod-joi.md),
-> where a partial schema with defaults silently reset fields.
+| | Sold (there was one) |
+|---|---|
+| look first, then save | **8** |
+| in one step | 1 |
 
-### Update vs save
+If one step isn't enough, because you need to calculate something complicated: `new Schema({…}, { optimisticConcurrency: true })`. Then `save()` notices that somebody else was faster:
 
-`doc.save()` writes the whole document with Mongoose's own diffing and runs
-`pre('save')` hooks. `Model.updateOne`/`findOneAndUpdate` bypass those hooks
-(only `pre('findOneAndUpdate')`-style hooks run). If a hook matters — password
-hashing, audit trails — use `save()`, or move the logic into the service layer.
+```
+VersionError: No matching document found for id "…" version 0 modifiedPaths "stock"
+```
 
-## Delete
+One of ten got through, and the others get this error. You catch it, load again and try again.
+
+⚠️ Without this setting, `save()` protects nearly nothing. The field `__v` in every document looks as if it did, but by default Mongoose uses it only for certain changes in lists.
+
+## 5. `lean()`: without the packaging
+
+What `find` returns isn't a simple object but a Mongoose document, with `save()`, conversion and memory of what has changed. If you only want to send it out as JSON, you don't need any of that:
 
 ```js
-const deleted = await Task.findByIdAndDelete(id);      // document | null
-const gone    = await Task.findOneAndDelete({ title: 'x' });
-const result  = await Task.deleteOne({ _id: id });     // { deletedCount }
-await Task.deleteMany({ done: true, archived: true });
+await Product.find().limit(20).lean();
 ```
 
-`findByIdAndDelete` returning `null` is your signal for a 404:
+With 20,000 documents, it took 1 to 2 seconds here instead of 5 to 6. With 20, you won't notice.
+
+⚠️ But then **everything** is missing that Mongoose would have added: computed fields, methods, and also your `toJSON`, which throws out the internal things. In my example, `order.total` is `1900`, and with `lean()` it's `undefined`. So always combine it with `select`.
+
+## 6. Errors
+
+| Error | Means | Answer |
+|---|---|---|
+| `ValidationError` | breaks a rule in the schema. `err.errors` has all of them | `422` |
+| `CastError` | `'abc'` isn't an id | `404` or `422` |
+| `err.code === 11000` | exists already. `err.keyPattern` says which field | `409` |
+| `VersionError` | somebody else was faster | try again, or `409` |
+
+Without this translation, `GET /products/abc` is a **500**. [Where the translation belongs](../../Express/16-database-to-express/03-service-layer.md).
+
+⚠️ The text for 11000 contains the value (`dup key: { email: "ada@example.com" }`). Don't pass it on.
+
+## 7. All or nothing, across several documents (For later)
+
+One document is always saved completely or not at all. If you need it for several:
 
 ```js
-const task = await Task.findByIdAndDelete(req.params.id);
-if (!task) return res.status(404).json({ error: 'task not found' });
-res.status(204).end();
+await mongoose.connection.transaction(async (session) => {
+  await Product.updateOne({ _id: tea }, { $inc: { stock: -1 } }, { session });
+  await Order.create([{ customer, items }], { session });         // with [ ], see below
+});
 ```
 
-## Error handling
+⚠️ **`{ session }` with each command.** If you forget it with one, that one happens outside. I tried it: after an error, the tea was back at 100, and the pot, without `session`, stayed at -1. And `create` needs a **list** for this. With `create({…}, { session })`, Mongoose takes the second object for another document: afterwards, there were two new ones in the collection, although everything was supposed to be undone.
+
+And one after the other, no `Promise.all` inside. That's not supported.
+
+If you need this all the time, it's a hint: either things belong in **one** document, or the data in [PostgreSQL](../15b-postgresql-prisma/).
+
+## 8. Counting and adding up
 
 ```js
-try {
-  await Task.create(req.body);
-} catch (err) {
-  if (err.name === 'ValidationError') {
-    // err.errors = { title: { message, path, kind, value }, ... }
-    return res.status(422).json({ error: 'validation failed', fields: err.errors });
-  }
-  if (err.name === 'CastError') {
-    // bad ObjectId in a URL param, or "abc" on a Number path
-    return res.status(400).json({ error: `invalid value for ${err.path}` });
-  }
-  if (err.code === 11000) {
-    // unique index violation: err.keyValue = { email: 'a@x.io' }
-    return res.status(409).json({ error: 'duplicate', field: Object.keys(err.keyValue)[0] });
-  }
-  throw err;                                  // → 500 handler
-}
+await Order.aggregate([
+  { $unwind: '$items' },                                                  // one line each
+  { $group: { _id: '$items.name', pieces: { $sum: '$items.pieces' } } },  // like GROUP BY
+  { $sort: { _id: 1 } },
+]);
+// [ { _id: 'cup', pieces: 1 }, { _id: 'tea', pieces: 3 } ]
 ```
 
-That mapping — `ValidationError`→422, `CastError`→400, `11000`→409 — is the
-same classification the SQL service layer does with Postgres codes
-(`23505`→409). See [Express 16/03](../../Express/16-database-to-express/03-service-layer.md).
+Step by step, like an assembly line. Put `$match` (choose) at the very front, because only there can it use an index.
 
-## A complete controller
+⚠️ `aggregate` doesn't convert anything. `{ $match: { customer: req.user.id } }` with a text finds **nothing**. You need `new mongoose.Types.ObjectId(req.user.id)`.
+
+## Practice
 
 ```js
-export const TaskController = {
-  async list(req, res) {
-    const tasks = await Task.find({}).sort({ createdAt: -1 }).limit(50).lean();
-    res.json({ data: tasks });
-  },
-  async get(req, res) {
-    const task = await Task.findById(req.params.id).lean();
-    if (!task) return res.status(404).json({ error: 'task not found' });
-    res.json(task);
-  },
-  async create(req, res) {
-    const task = await Task.create(req.body);
-    res.status(201).location(`/api/v1/tasks/${task.id}`).json(task);
-  },
-  async update(req, res) {
-    const task = await Task.findByIdAndUpdate(req.params.id, req.body,
-      { new: true, runValidators: true });
-    if (!task) return res.status(404).json({ error: 'task not found' });
-    res.json(task);
-  },
-  async destroy(req, res) {
-    const task = await Task.findByIdAndDelete(req.params.id);
-    if (!task) return res.status(404).json({ error: 'task not found' });
-    res.status(204).end();
-  },
-};
+app.patch('/customers/:id', async (req, res) => {
+  const customer = await Customer.findByIdAndUpdate(req.params.id, req.body);
+  res.json(customer);
+});
 ```
 
-## Pitfalls
+Find five problems.
 
-- **Forgetting `new: true`** → your PATCH returns stale data, and clients cache
-  the wrong thing.
-- **Forgetting `runValidators: true`** → `enum` violations sail into the
-  database through the update path only. Create is enforced; update is not.
-- **`findById(undefined)`** → Mongoose casts to `_id: null`, silently returns
-  `null`. Validate params.
-- **Returning documents directly** → leaks `__v` and any secret fields. Use
-  `.select()` or a `toJSON` transform ([06](./06-methods-and-statics.md)).
-- **`skip()` deep pagination** — `skip(100000)` scans; use range pagination
-  (`createdAt < lastSeen`) for deep pages.
-- **Unindexed regex from user input** — `new RegExp(req.query.q)` is ReDoS-able
-  and unindexed unless anchored.
+<details>
+<summary>Answer</summary>
+
+1. `req.body` goes straight in: the visitor can change any field, for example `role: 'admin'`, and use commands like `$unset`.
+2. No `runValidators`: rules in the schema don't count.
+3. No `returnDocument: 'after'`: the answer is the old state.
+4. `null` if the customer doesn't exist: `200` with `null` instead of `404`.
+5. Nobody checks whether this is their own account.
+
+(And `/customers/abc` gives a `CastError`, so a 500.)
+
+</details>
 
 ## Cheat sheet
 
 ```
-create   new Task({}).save() · Task.create(d) · Task.insertMany([d])
-read     findById · findOne · find().select().sort().skip().limit() · lean()
-update   findByIdAndUpdate(id, { $set:{...} }, { new:true, runValidators:true })
-         updateOne → { matchedCount, modifiedCount }
-delete   findByIdAndDelete · findOneAndDelete · deleteOne · deleteMany
-
-errors   ValidationError → 422
-         CastError       → 400
-         code 11000      → 409
-
-rules    lean() on read-only lists
-         never update with {} — it "succeeds" and changes nothing
-         update operators over replacement documents
+returnDocument: 'after', runValidators: true
+always limit, always select
+strictQuery 'throw'          never true: a typing mistake finds everybody
+check with zod               { "$ne": null } isn't an email
+findOneAndUpdate({ _id, stock: { $gt: 0 } }, { $inc: … })   → null = too late
+lean() for reading only. No virtuals, no toJSON
+11000 → 409   CastError → 404   ValidationError → 422
+{ session } with every command
 ```
 
 ---
 
-[← 03. Schemas & Models](./03-schemas-and-models.md) · [15 index](./README.md) · **Next:** [05. Validation](./05-validation.md) →
+[← 03. Schemas and models](./03-schemas-and-models.md) · [15 index](./README.md) · **Next:** [05. Checking data](./05-validation.md) →

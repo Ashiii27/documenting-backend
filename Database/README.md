@@ -40,9 +40,11 @@ If Docker isn't possible: topic 14 works without anything (SQLite is built into 
 | PostgreSQL | 17 (and 18 for the differences) |
 | `pg` | 8 |
 | Prisma | **7.10**. Version 8 is brand new and works differently: [what to look out for](./15b-postgresql-prisma/04-prisma-schema-and-migrations.md) |
+| MongoDB | 8 |
+| Mongoose | 9 |
 | zod, Joi | 4, 18 |
 
-The example programs also run on GitHub with every change, against a real PostgreSQL.
+The example programs also run on GitHub with every change, against a real PostgreSQL and MongoDB.
 
 ---
 
