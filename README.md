@@ -57,6 +57,8 @@ note says that too.
   - [Essential Dev Tools](./Foundations/09-essential-dev-tools/) — `nodemon`
     (auto-restart), `dotenv` (`.env` files), ESLint (code quality), Prettier
     (formatting).
+  - [Git and GitHub](./Foundations/17-git-and-github/) — commits, branches, undoing
+    mistakes, leaked secrets, conflicts and code review.
 - **[JavaScript](./JavaScript/)** — the language itself, runtime-independent.
   - [JavaScript Fundamentals](./JavaScript/03-javascript-fundamentals/) —
     types & coercion, functions & `this`, objects/arrays, array methods,
@@ -74,6 +76,9 @@ note says that too.
   - [RESTful API Design](./Express/12-restful-api-design/) — what REST is,
     resource naming, CRUD mapped to HTTP methods, status codes, versioning
     (`/api/v1`), and a complete CRUD API built end to end.
+  - [Calling and Debugging Your API](./Express/13-calling-and-debugging-your-api/) —
+    curl, what each network failure means (in Node, Python and Go), API clients, and a
+    method for finding bugs.
   - [Connecting Database to Express](./Express/16-database-to-express/) — the MVC
     pattern, separating routes → controllers → models, the service layer
     (transactions, mapping database errors to HTTP), and request validation

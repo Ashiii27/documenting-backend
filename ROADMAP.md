@@ -26,7 +26,7 @@ You can't debug a request if you don't know what one is.
 |---|---|---|
 | 01 | [How the Internet Works](./Foundations/01-how-the-internet-works/) | ✅ |
 | 02 | [Terminal / Command Line Basics](./Foundations/02-terminal-command-line-basics/) | ✅ |
-| 17 | Git and GitHub | 🚧 |
+| 17 | [Git and GitHub](./Foundations/17-git-and-github/) | ✅ |
 
 **Move on when you can:** explain what happens between pressing Enter on a URL and
 seeing a page, and use `curl -v` to point at each part of the request and response.
@@ -56,7 +56,7 @@ the output order of a script that mixes `setTimeout`, a promise and plain code.
 | 10 | [Routing](./Express/10-routing/) | ✅ |
 | 11 | [Middleware](./Express/11-middleware/) | ✅ |
 | 12 | [RESTful API Design](./Express/12-restful-api-design/) | ✅ |
-| 13 | Calling and debugging your API | 🚧 |
+| 13 | [Calling and Debugging Your API](./Express/13-calling-and-debugging-your-api/) | ✅ |
 | 18 | One API, many languages (Node, Python, Go, Java, C#) | 🚧 |
 
 **Move on when you can:** design the URLs and status codes for a library system on

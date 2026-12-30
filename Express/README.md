@@ -17,6 +17,7 @@ numbered folders here, the same way the language topics live under
 | 10 | Routing | [10-routing/](./10-routing/) |
 | 11 | Middleware | [11-middleware/](./11-middleware/) |
 | 12 | RESTful API Design | [12-restful-api-design/](./12-restful-api-design/) |
+| 13 | Calling and Debugging Your API | [13-calling-and-debugging-your-api/](./13-calling-and-debugging-your-api/) |
 | 16 | Connecting Database to Express | [16-database-to-express/](./16-database-to-express/) |
 
 ## Version note

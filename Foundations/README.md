@@ -14,6 +14,7 @@ something you'll be asked about in an interview or debug at 2 AM.
 | 05 | Node.js Essentials | [05-nodejs-essentials/](./05-nodejs-essentials/) |
 | 07 | Built-in Node Modules | [07-builtin-node-modules/](./07-builtin-node-modules/) |
 | 09 | Essential Dev Tools | [09-essential-dev-tools/](./09-essential-dev-tools/) |
+| 17 | Git and GitHub (read this early, after 02) | [17-git-and-github/](./17-git-and-github/) |
 
 Topics 03 (JavaScript Fundamentals) and 06 (Asynchronous JavaScript) live in
 [JavaScript/](../JavaScript/) instead — they're about the language itself, not the
