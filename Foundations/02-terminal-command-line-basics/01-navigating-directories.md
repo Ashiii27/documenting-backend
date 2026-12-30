@@ -1,201 +1,190 @@
 # Navigating Directories: `cd`, `ls`, `pwd`
 
-## 1. Where am I: `pwd`
+> "Cannot find module", "no such file or directory", "it works in the other window". Very often the program is fine, and you're standing in the wrong folder.
+
+> **Verification:** the commands were run with bash and zsh on Linux.
+
+**New to this?** Read sections 1 to 4 and do the exercise at the end. Sections 5 and 6 are **for later**.
+
+## 1. Folders are a tree, and you're always somewhere in it
+
+```mermaid
+flowchart TD
+  r["/<br/>the root"] --> home["home"] & etc["etc<br/>settings"] & var["var"] & tmp["tmp<br/>may be emptied"]
+  home --> ada["ada<br/>your home, also ~"]
+  ada --> shop["shop"]
+  shop --> src["src"] & pk["package.json"]
+  var --> log["log<br/>log files"]
+  class shop good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+```
+
+There are no drives such as `C:`. Everything hangs from one root, called `/`. Say you're in the green one. Then:
+
+```console
+$ pwd
+/home/ada/shop
+```
+
+`pwd` means "print working directory": **where am I?** When something can't be found, type this first.
+
+## 2. Two ways to give directions
+
+| | Example | Starts from |
+|---|---|---|
+| **Absolute** | `/home/ada/shop/src` | the root. Correct from anywhere, like a full postal address |
+| **Relative** | `src` or `../blog` | where you're standing, like "second door on the left" |
+
+If it begins with `/`, it's absolute. Four short forms are worth knowing:
+
+| | |
+|---|---|
+| `.` | here |
+| `..` | one up |
+| `~` | your home folder |
+| `-` | where I was before (only for `cd`) |
+
+**In your code, relative paths are a trap.** `readFile('config.json')` doesn't look next to your script. It looks **where you were standing when you started it**:
+
+```console
+$ cd ~/shop      && node src/app.js      # looks for ~/shop/config.json
+$ cd ~/shop/src  && node app.js          # looks for ~/shop/src/config.json
+```
+
+That's why a program can work for you and fail as soon as a timer or a server starts it. How to do it right is in the [`path` note](../07-builtin-node-modules/01-path.md).
+
+## 3. `ls`: what's here?
 
 ```bash
-pwd          # print working directory (logical path)
-pwd -P       # physical path — resolves symlinks to the real location
+ls            # names
+ls -la        # everything about them, including hidden files. The one you'll type most
+ls -lh        # sizes as 4.0K or 12M
+ls -lt        # newest first. "What did I just change?"
 ```
 
-The difference matters. If `/home/me/app` is a symlink to `/srv/app-v2`:
+A name that begins with a dot is **hidden**: `.env`, `.git`, `.gitignore`. There's nothing special about these files. `ls` just doesn't mention them unless you say `-a`.
+
+Here's what one line of `ls -l` means:
+
+```
+-rwxr-xr--  1  ada  team  4096  Nov  1 16:29  deploy.sh
+```
+
+| Part | Meaning |
+|---|---|
+| `-` | a file. `d` is a folder, `l` is a link to something else |
+| `rwx` | the owner may **r**ead, **w**rite and e**x**ecute (run) it |
+| `r-x` | the group may read and run it |
+| `r--` | everybody else may only read it |
+| `1` | how many names this file has. You can ignore it |
+| `ada`, `team` | owner and group |
+| `4096` | size in bytes |
+| `Nov 1 16:29` | last changed |
+
+"Permission denied"? The answer is in the first ten letters. [Note 02](./02-creating-files-and-folders.md) shows how to change them.
+
+## 4. `cd`: go there
 
 ```bash
-cd /home/me/app
-pwd        # /home/me/app
-pwd -P     # /srv/app-v2
+cd shop          # into a folder
+cd ..            # one up
+cd ../blog       # one up, then into blog
+cd               # home
+cd -             # back to where I just was. Type it again to switch back
 ```
 
-Shells keep a *logical* path by default so the prompt stays readable. When
-debugging "why is it writing to the wrong directory", `pwd -P` is the answer.
+You rarely need to type a whole name: `cd sh` and then **Tab**.
 
-## 2. Absolute vs relative paths
+**Names with spaces** are two words for the shell. Put quotes around them:
 
-| Kind | Example | Resolved against |
-|------|---------|------------------|
-| Absolute | `/var/log/nginx/error.log` | always the root `/` |
-| Relative | `logs/error.log` | the current working directory |
-
-Rules:
-
-- A path starting with `/` is absolute. **Everything else is relative.**
-- `.` = this directory, `..` = parent directory.
-- `~` = your home directory (`$HOME`); `~user` = another user's home.
-- A path with **no slash** (`script.sh`) is *not* a path — the shell looks it up
-  on `$PATH` and will fail with "command not found". This trips up beginners
-  constantly: `script.sh` ≠ `./script.sh`.
-
-Path arithmetic:
-
-```
-/var/log/nginx  +  ../mysql      →  /var/log/mysql
-/data/apps/api  +  ./conf/x.yml  →  /data/apps/api/conf/x.yml
+```console
+$ ls My Docs
+ls: cannot access 'My': No such file or directory
+ls: cannot access 'Docs': No such file or directory
+$ ls "My Docs"
 ```
 
-Paths are also just strings — which is why spaces need quoting:
+That's also why programmers write `my-docs`.
+
+One more thing that puzzles people: **`script.sh` isn't the same as `./script.sh`.** Without a slash, the shell looks for a *command* with this name, and doesn't look in the current folder. That's on purpose, or else somebody could
+put a nasty program called `ls` in a folder and wait for you. So say `./script.sh`: "the one right here".
+
+## 5. Finding things (For later)
 
 ```bash
-cd "/home/me/My Documents"     # quoted
-cd /home/me/My\ Documents      # escaped
-cd ~/My\ Documents             # both
+find . -name '*.log'                         # by name, from here downwards
+find . -name '*.js' -not -path '*/node_modules/*'
+grep -rn "DATABASE_URL" src/                 # by content: which file mentions this?
+tree -L 2 -I node_modules                    # a picture of the folder (may need installing)
+du -sh * | sort -h                           # what uses up my disk?
 ```
 
-**Never write scripts that break on spaces.** Quote every variable you expand:
-`"$dir"`, not `$dir`.
+`grep -rn` is the one you'll use every day in somebody else's project. If you have `rg` (ripgrep), use that. It's much quicker, and in a git project it leaves out `node_modules` by itself.
 
-## 3. Listing: `ls`
+## 6. Stars, and who reads them (For later)
 
 ```bash
-ls                    # names in the current directory
-ls -l                 # long format: perms, owner, size, mtime, name
-ls -a                 # include hidden files (names starting with .)
-ls -la               # both — the most-typed command in existence
-ls -lh                # human-readable sizes (K/M/G)
-ls -lt                # sort by modification time, newest first
-ls -ltr               # ...reversed: oldest first (mean checks last line)
-ls -R                 # recurse into subdirectories
-ls -d */              # list directories only (the trailing slash is the filter)
-ls -i                 # inode numbers (needed for the "hard link" mental model)
-ls -1                 # one per line — good for piping
+ls *.log        # every name that ends in .log
+ls photo-?.jpg  # exactly one character
+ls {a,b}.txt    # a.txt and b.txt
 ```
 
-Reading a long listing, field by field:
+**The shell replaces the star, and not the program.** `ls` never sees `*.log`. It gets a finished list of names. Two things follow.
 
-```
--rwxr-xr-x  1  me  staff  4096  Nov  1 16:29  deploy.sh
-│└┬┘└┬┘└┬┘  │   │     │     │        │         │
-│ │  │  │   │   │     │     │        │         └─ name
-│ │  │  │   │   │     │     │        └────────── last modified
-│ │  │  │   │   │     │     └─────────────────── size in bytes
-│ │  │  │   │   │     └───────────────────────── group
-│ │  │  │   │   └─────────────────────────────── owner
-│ │  │  │   └─────────────────────────────────── hard link count
-│ │  │  └─────────────────────────────────────── others: r-x
-│ │  └────────────────────────────────────────── group: r-x
-│ └───────────────────────────────────────────── owner: rwx
-└─────────────────────────────────────────────── file type: - file, d dir, l symlink
+**If nothing matches, shells differ:**
+
+```console
+$ bash -c 'echo *.nope'
+*.nope                                    bash passes it on as it is
+$ zsh -c 'echo *.nope'
+zsh:1: no matches found: *.nope           zsh refuses
 ```
 
-Two details people miss:
+**If a program should do it, use quotes.** `find . -name '*.log'` needs them. Without quotes, the shell gets there first, and `find` receives something other than you meant. The same goes for `"src/**/*.test.js"` in your `package.json`.
 
-- The **first character** is the type: `-` regular file, `d` directory, `l`
-  symlink, `c`/`b` device, `s` socket, `p` pipe.
-- **Size is bytes, not "size on disk"** for `ls -l`; `du -h` reports actual disk
-  blocks, which can be larger (small files round up to the block size) or smaller
-  (sparse files).
+And these patterns aren't regular expressions. In `grep`, a `*` means "the character before, any number of times".
 
-### Hidden files
+## Things people get wrong
 
-A leading `.` is the *only* thing that makes a file "hidden" — there's no
-attribute. Hence `.env`, `.git`, `.bashrc`. `ls -a` shows `.` and `..` too;
-`ls -A` shows hidden files but omits those two (usually what you want in scripts).
+| Mistake | Better |
+|---|---|
+| Starting a program from another folder, and it finds nothing | `pwd` first |
+| Typing long paths by hand | Tab |
+| `cd` in a script that fails, and the next line runs in the **wrong folder** | `cd folder \|\| exit 1`, see [note 03](./03-running-scripts.md) |
+| Files that differ only in upper and lower case: `User.js`, `user.js` | the same on a Mac, two files on a server. Stay with lower case |
 
-## 4. Changing directory: `cd`
+The last one is a classic. `import './User.js'` works on a Mac when the file is called `user.js`, and crashes when you deploy.
 
-```bash
-cd /var/log          # absolute
-cd nginx             # relative — into ./nginx
-cd ..                # up one level
-cd ../..             # up two levels
-cd                   # go home (same as cd ~)
-cd ~                 # home
-cd -                 # previous directory (prints where it went)
-cd /                 # filesystem root
+## Cheat sheet
+
+```
+pwd            where am I
+ls -la         everything here          ls -lt    newest first
+cd x   cd ..   cd -   cd               in, up, back, home
+/x  absolute   x  relative   .  here   ..  up   ~  home
+find . -name '*.log'                   by name (keep the quotes)
+grep -rn word folder/                  by content
 ```
 
-`cd -` is the one to adopt: it makes "go back to where I was" instant and prints
-the destination so you know where you landed. `cd -` twice toggles.
+## Practice
 
-Notes and traps:
-
-- `cd` with no arguments uses `$HOME`. If `$HOME` is unset, behaviour is
-  shell-dependent — in scripts, use `cd "$HOME"` or better, use absolute paths.
-- `cd ..` from `/` stays at `/` (the root is its own parent).
-- `cd` only changes the **current shell's** directory. A script calling `cd`
-  cannot move your shell — that's why `source` exists for `.env` files but a
-  `cd` in an executed script has no visible effect.
-- Symlinks: `cd` follows them but remembers the logical path. `cd -P` jumps to
-  the physical path.
-- `CDPATH` can make `cd` search multiple roots — a nice feature, and a fantastic
-  way to confuse a teammate. Avoid it in shared docs.
-
-**Without `cd`**: prefer running commands with an explicit path or a subshell
-`( cd dir && cmd )` so a failure doesn't strand you in the wrong place. In
-scripts, `cd` failures are silent unless you check them:
-
-```bash
-cd /path/that/might/not/exist || { echo "no such dir" >&2; exit 1; }
-```
-
-## 5. Quick orientation: other "where am I" tools
-
-```bash
-tree -L 2              # directory tree, 2 levels deep (tree pkg may be needed)
-find . -maxdepth 2 -type d     # dirs, no external tool, scriptable
-find . -name '*.log' -type f   # files matching a pattern
-realpath ./x           # canonical absolute path (resolves symlinks and ..)
-basename /a/b/c.txt    # c.txt
-dirname  /a/b/c.txt    # /a/b
-ls -la --time-style=full-iso   # precise timestamps for debugging (GNU)
-```
-
-`realpath` is the correct way to normalise a path in a script; do not hand-roll
-it.
-
-## 6. Globbing (the shell's filename shorthand)
-
-Globs are expanded **by the shell, before the command runs** — the command just
-sees a list of matching filenames.
-
-| Pattern | Matches |
-|---------|---------|
-| `*` | any string, including empty (not `/`) |
-| `?` | exactly one character |
-| `[abc]` | one of a, b, c |
-| `[0-9]` | one digit |
-| `[!abc]` | any character except a, b, c |
-| `*.log` | names ending in `.log` |
-| `**/*.js` | recursive — **only** with `globstar` in bash, on by default in zsh |
-
-```bash
-shopt -s globstar          # bash: opt in to **
-echo *.txt                 # expanded by bash
-echo "*.txt"               # literal string — quoted globs don't expand
-```
-
-Critical difference: **a glob is not a regex.** `*.txt` in a glob means "anything
-then the literal `.txt`"; in a regex `*` means "repeat the previous char", so
-`*.txt` is a syntax error. Globs match *filenames*; regexes match *text* (used by
-`grep`, `sed`, `find -regex`).
-
-A trap: if a glob matches nothing, bash passes the pattern through literally, so
-`rm *.log` with no matches tries to delete a file named `*.log`. Enable sanity:
-
-```bash
-shopt -s nullglob     # no match → expands to nothing
-shopt -s failglob     # no match → error out
-```
-
-## 7. Drill
-
-Do this once in a scratch directory; it covers 90% of navigation:
+Type this, and say **before** each `pwd` what it will print:
 
 ```bash
 mkdir -p ~/drill/a/b/c && cd ~/drill
-pwd                       # ~/drill
-cd a/b/c && pwd           # ~/drill/a/b/c
-cd ../..                  # ~/drill/a
-cd -                      # back to ~/drill/a/b/c
-pwd -P
-cd ~                      # home
-ls -la ~/drill
+cd a/b/c      ; pwd
+cd ../..      ; pwd
+cd -          ; pwd
+cd ../../b/.. ; pwd
 ```
+
+<details>
+<summary>Answer</summary>
+
+`~/drill/a/b/c`, then `~/drill/a`, then back to `~/drill/a/b/c`. (`cd -` prints it as well, so you see it twice.) The last one goes up twice to `a`, into `b`, and out again: `~/drill/a`.
+
+</details>
+
+---
+
+[← 02 index](./README.md) · **Next:** [02. Creating files and folders](./02-creating-files-and-folders.md) →

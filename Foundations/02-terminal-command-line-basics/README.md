@@ -1,112 +1,140 @@
 # Terminal / Command Line Basics
 
-Every server you will ever deploy is a shell prompt with no GUI. "Comfortable in
-a terminal" isn't a personality trait — it's a small, finite set of commands and
-three mental models. This topic covers both.
+> A server has no windows, no mouse and no desktop. You type, it answers. The good news: you need about fifteen commands, and you can learn them in an afternoon.
 
-## Contents
+> **Verification:** the examples were run with bash 5 and zsh on Linux. Notes about macOS come from its documentation.
 
-1. [Navigating directories](./01-navigating-directories.md) — `pwd`, `ls`, `cd`,
-   absolute vs relative paths, globs.
-2. [Creating files & folders](./02-creating-files-and-folders.md) — `touch`,
-   `mkdir`, plus the copy/move/delete/inspect commands you'll need beside them.
-3. [Running scripts](./03-running-scripts.md) — shebangs, the exec bit,
-   `./x` vs `bash x` vs `source x`, arguments, exit codes, `set -euo pipefail`.
-4. [Environment variables](./04-environment-variables.md) — `export`, `PATH`,
-   `.env` files, precedence, secrets hygiene, shell startup files.
+Think of the difference between **pointing at a menu** and **talking to the waiter**. Pointing is easy, but you only get what's on the menu. Once you can talk, you can say
+"the same as yesterday, but for all twelve tables". That's why programmers type: a command can be repeated, combined, saved in a file, and sent to a colleague.
 
-## The three mental models
+## Notes
 
-### 1. The shell is a program, not the terminal
+| # | Note | After it, you can |
+|---|---|---|
+| 1 | [Navigating directories](./01-navigating-directories.md) | find your way around, and read what `ls -l` tells you |
+| 2 | [Creating files and folders](./02-creating-files-and-folders.md) | create, copy, move and delete, without deleting too much |
+| 3 | [Running scripts](./03-running-scripts.md) | put commands in a file that stops when something goes wrong |
+| 4 | [Environment variables](./04-environment-variables.md) | give a program its settings, and keep passwords out of your code |
 
-The **terminal** is the window (a program that draws text). The **shell** is the
-program running *inside* it that reads your lines and executes them (`bash`,
-`zsh`, `fish`, `sh`). Confusing them makes advice like "change your terminal
-prompt" meaningless.
+## Where do I find a terminal?
+
+| System | How |
+|---|---|
+| macOS | press Cmd + Space, type "Terminal" |
+| Linux | usually Ctrl + Alt + T |
+| Windows | install **WSL**: open PowerShell as administrator, type `wsl --install`, and restart. You get a real Linux, the same as on most servers |
+
+On Windows, use WSL for this course. PowerShell is good, but its commands are different, and nearly every tutorial and server speaks Linux.
+
+You'll see something like this, and it's called the **prompt**:
 
 ```
-Terminal (window) ──runs──▶ Shell (bash/zsh) ──forks──▶ your commands
+ada@laptop:~/projects$
 ```
 
-Check what you're in:
+Who you are, on which computer, in which folder. `$` means "your turn". In tutorials, don't type the `$`.
+
+## Three ideas that explain the rest
+
+### 1. The window isn't the thing that understands you
+
+```mermaid
+flowchart LR
+  t["terminal<br/>draws the window"] --> s["shell (bash, zsh)<br/>understands your line"] --> c["programs<br/>ls, git, node"]
+```
+
+The **terminal** only shows text. The **shell** reads what you typed and starts programs. There are several shells: `bash` on most servers, `zsh` on a Mac, and a very small one called `sh` in many
+Docker images. Most things are the same in all of them. If a script works for you and fails in a container, this is a good first suspect.
+
+### 2. Every program has one entrance and two exits
+
+```mermaid
+flowchart LR
+  i["0: input<br/>your keyboard"] --> p["a program"]
+  p --> o["1: normal output"]
+  p --> e["2: error messages"]
+```
+
+Both exits usually lead to your screen, so you don't notice that they're separate. You can redirect them:
 
 ```bash
-echo $SHELL        # your default login shell (from /etc/passwd)
-echo $0            # the shell running this session
-ps -p $$ -o comm=  # the actual process
+node app.js > out.log            # normal output into a file. Errors still appear on the screen
+node app.js > out.log 2>&1       # both into the file ("send 2 to where 1 goes")
 ```
 
-**`sh` is not `bash`.** `sh` is a POSIX shell; on many systems it's `dash` or
-`busybox`, which lacks `[[ ]]`, arrays, `local`, and process substitution. A
-script with `#!/bin/sh` and bashisms breaks in Docker slim images — a very
-common "works on my machine".
-
-### 2. Everything is a file (and the streams are too)
-
-Files, directories, devices, sockets — all appear in one namespace rooted at
-`/`. And every process gets three streams:
-
-| FD | Stream | Default |
-|----|--------|---------|
-| 0 | stdin | your keyboard |
-| 1 | stdout | the terminal |
-| 2 | stderr | the terminal |
-
-They're separate, which is why `cmd > out.log` still shows errors on screen, and
-why `cmd 2>&1` is a thing you'll type constantly.
-
-### 3. Exit status: 0 means success
-
-Every command returns a number, `0`–`255`. **`0` = success, non-zero = failure.**
-This is the contract `&&`, `||`, `if`, `set -e`, and CI all rely on.
+And you can connect the exit of one program to the entrance of the next. The `|` is called a **pipe**, and it's the best idea in here. Many small programs, plugged together like pipes under a sink:
 
 ```bash
-ls /tmp      ; echo $?    # 0
-ls /nope     ; echo $?    # 2   (and the error went to stderr)
-grep -q x f  ; echo $?    # 1 if simply "no match" — not an error
+cat access.log | grep ' 500 ' | wc -l     # how many errors today?
 ```
 
-## Notation used in these notes
+### 3. Every program says whether it worked
 
-| Notation | Meaning |
-|----------|---------|
-| `$ cmd` | run as a normal user |
-| `# cmd` | run as root (or a comment, in context) |
-| `<angle brackets>` | placeholder — replace it |
-| `[square brackets]` | optional |
-| `…` | "and so on" |
+Not in words, but with a number that you normally don't see. **0 means fine. Anything else means trouble.**
 
-## Survival checklist
+```console
+$ grep -q abc notes.txt ; echo $?
+0                                       found
+$ grep -q zzz notes.txt ; echo $?
+1                                       not found
+$ grep -q abc no-such-file ; echo $?
+2                                       a real problem
+```
 
-If you remember nothing else, remember these eleven:
+It looks strange that 0 is good, but there's only one way to succeed and many ways to fail. Everything that runs without a person relies on this: `&&`, scripts, Docker, and the green tick on GitHub.
 
 ```bash
-pwd                       # where am I
-ls -la                    # what's here, including hidden files
-cd -                      # go back to the previous directory
-mkdir -p a/b/c            # make nested dirs, no error if they exist
-touch file                # create empty file / update timestamp
-cp -r src/ dst/           # copy recursively
-mv a b                    # move or rename
-rm -rf dir/               # delete recursively — no undo, no trash
-cmd > out.log 2>&1        # capture both stdout and stderr
-cmd1 | cmd2               # feed output of one into the next
-echo $?                   # did the last thing work?
+npm test && git push        # push only if the tests passed
 ```
 
-## Platform note
+## The fifteen commands
 
-These notes are POSIX-first and Linux-leaning. macOS ships BSD userland, which
-differs from GNU in small, maddening ways:
+```
+pwd                    where am I?
+ls -la                 what's here, including hidden files?
+cd folder   cd ..      go in, go out
+cd -                   back to where I just was
+mkdir -p a/b           make folders
+touch file             make an empty file
+cat file   less file   show it (less: for long ones, q to leave)
+cp -r a b              copy
+mv a b                 move, or rename
+rm file                delete. There's no bin to get it back from
+grep word file         find a word
+cmd > file             into a file
+cmd1 | cmd2            into the next program
+man ls   ls --help     how does this work?
+Ctrl + C               stop it!
+```
 
-| Task | GNU (Linux) | BSD (macOS) |
-|------|-------------|-------------|
-| Colour `ls` | `ls --color=auto` | `ls -G` |
-| In-place edit | `sed -i 's/a/b/' f` | `sed -i '' 's/a/b/' f` |
-| Date maths | `date -d '-1 day'` | `date -v-1d` |
-| `readlink -f` | works | missing (use `greadlink`) |
-| `xargs -r` | works | missing |
-| `stat` format | `stat -c '%s' f` | `stat -f '%z' f` |
+## Keys that save hours
 
-If you write a script for a team, either target one platform or use
-`command -v gsed >/dev/null && gsed=gsed` style shims. Don't assume.
+Courses show commands and forget the keyboard:
+
+| Key | Does |
+|---|---|
+| **Tab** | finishes the name for you. Twice: shows the choices. It also prevents typing mistakes |
+| **↑** | the last command again |
+| **Ctrl + R** | search in everything you've ever typed |
+| **Ctrl + A**, **Ctrl + E** | to the beginning, to the end of the line |
+| **Ctrl + C** | stop the program |
+| **Ctrl + D** | "that's all from me". Closes the shell |
+| `q` | leave `less`, `man` and `git log` |
+
+If you ever land in an editor called **vim** and can't get out: press Esc, type `:q!`, press Enter. It happens to everyone.
+
+## Linux and macOS aren't quite the same
+
+macOS has different versions of the same tools:
+
+| Task | Linux | macOS |
+|---|---|---|
+| Change text inside a file | `sed -i 's/a/b/' f` | `sed -i '' 's/a/b/' f` |
+| Yesterday's date | `date -d '-1 day'` | `date -v-1d` |
+| Size of a file | `stat -c '%s' f` | `stat -f '%z' f` |
+
+So a script from a Mac can fail on the server. Try it once in a container before you rely on it.
+
+---
+
+[← 01. How the internet works](../01-how-the-internet-works/) · [Foundations](../README.md) · **Next:** [01. Navigating directories](./01-navigating-directories.md) →

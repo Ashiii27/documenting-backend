@@ -1,325 +1,211 @@
 # Creating Files & Folders: `touch`, `mkdir`, and Friends
 
-You can't create files with just two commands, so this note covers the small set
-you actually use together: create (`touch`, `mkdir`), populate (`echo >`, `tee`,
-heredoc), inspect (`cat`, `head`, `less`, `stat`, `wc`, `file`), move/rename,
-link, and delete.
+> Create, copy, move, delete. Four easy things, and one of them can't be undone.
 
-## 1. `mkdir` — make directories
+> **Verification:** the shell output below comes from bash 5 with the GNU tools on Linux. The dangerous delete was only printed, never run. The language table comes from each
+> language's documentation and wasn't run.
 
-```bash
-mkdir photos                 # one directory
-mkdir -p src/utils/models    # parents as needed; no error if already exists
-mkdir -p logs/{nginx,api,worker}   # brace expansion creates three (bash/zsh)
-mkdir -m 700 private         # set mode at creation time
-mkdir -v backups             # verbose: print what was created
+**New to this?** Read sections 1 to 5. The rest is **for later**.
+
+## 1. `mkdir`: make a folder
+
+```console
+$ mkdir a/b/c
+mkdir: cannot create directory ‘a/b/c’: No such file or directory
+$ mkdir -p a/b/c
+$ mkdir -p a/b/c          # again? Fine, it's already there
 ```
 
-Flags that matter:
-
-| Flag | Meaning | Why you care |
-|------|---------|--------------|
-| `-p` | create parents, ignore if exists | **Use this always in scripts** — makes `mkdir` idempotent |
-| `-m MODE` | mode (permissions) | Avoids the create-then-`chmod` race |
-| `-v` | verbose | Nice in install scripts and CI logs |
-
-`mkdir` **without** `-p` fails if the path exists, or if a parent is missing:
+With **`-p`**, it creates everything on the way, and doesn't complain if it exists. In scripts, always use it, because scripts get run twice.
 
 ```bash
-mkdir logs/api        # ok
-mkdir logs/api        # mkdir: logs/api: File exists          (exit 1)
-mkdir a/b/c           # mkdir: a/b: No such file or directory (exit 1)
-mkdir -p a/b/c        # ok, and ok again on re-run
+mkdir -p src/{routes,models,tests}      # three at once
 ```
 
-That difference is exactly why installer scripts use `mkdir -p`: re-running must
-be safe.
-
-### Default permissions and `umask`
-
-A new directory gets `0777` **minus the umask**. Typical umask `022` → `755`
-(`drwxr-xr-x`). If you see directories created `700` for a team project, someone
-has umask `077`.
+## 2. `touch`: make an empty file
 
 ```bash
-umask              # e.g. 0022 or 0077
-umask -S           # symbolic: u=rwx,g=rx,o=rx
+touch index.js
 ```
 
-Sensitive dirs (SSH keys, secrets) want `700` explicitly:
+If the file exists already, nothing in it changes. It only gets a new date. (That's where the name comes from: you just touch it.) Compare that with `>`:
 
-```bash
-mkdir -m 700 ~/.ssh/secrets
+```console
+$ echo hi > notes.txt ; touch notes.txt ; wc -c < notes.txt
+3                                             still there
+$ > notes.txt ; wc -c < notes.txt
+0                                             empty!
 ```
 
-## 2. `touch` — create empty files, update timestamps
+**`>` empties a file before it writes.** Many people have lost something with `>` when they meant `>>`.
+
+## 3. Putting something in
 
 ```bash
-touch file.txt                 # create if missing, else update mtime/atime
-touch a.txt b.txt c.txt        # several at once
-touch -c existing.txt          # --no-create: update only if it exists
-touch -t 202611011630.00 f     # set a specific timestamp
-touch -d '2 hours ago' f       # GNU: relative timestamps
-touch -r ref.txt f             # copy timestamps from ref.txt
+echo "first line"  > notes.txt       # replaces everything
+echo "second line" >> notes.txt      # adds to the end
 ```
 
-Two behaviours in one command, and it's worth being precise about which you're
-using:
-
-1. **Create** — makes a zero-byte file if absent.
-2. **Update timestamps** — if present, sets atime/mtime to now.
-
-That second behaviour is the whole point of the name: `touch` is how you tell
-`make`, `npm run`, or a file watcher "this file changed". It's a build tool
-trigger, not just a stub-file creator.
-
-Things `touch` is *not* good for:
-
-- Creating a file **with content** → use `>: file` or a heredoc (below).
-- Creating directories → `mkdir`.
-- Creating a file in a missing directory → it fails; `mkdir -p` first.
-
-### The "empty file" alternatives, and why they differ
+For several lines, there's a form that looks strange at first. "Everything until the word EOF goes in there":
 
 ```bash
-touch f1          # truncates nothing; creates zero bytes. Keeps existing content!
-: > f2            # shell builtin redirect — truncates to zero bytes
-> f3              # same, shorter (works in bash/zsh; POSIX sh prefers ': >')
-true > f4         # creates; fine but slower
-```
-
-Note the danger: **`touch` on an existing file keeps its content**, whereas
-`: > file` **wipes it**. Choose consciously.
-
-## 3. Creating a file with content
-
-```bash
-# simple one-liner
-echo '{"debug": true}' > config.json      # write (overwrite)
-echo 'more' >> config.json                # append
-
-# multi-line, no escaping headaches
-cat > notes.md <<'EOF'
-# Notes
-Literal $HOME and `backticks` because the delimiter is quoted.
-EOF
-
-# heredoc WITH expansion (unquoted delimiter)
-NAME=world
-cat > greet.txt <<EOF
-Hello, $NAME        # → Hello, world
+cat > .env.example <<'EOF'
+PORT=3000
+PRICE=$5
 EOF
 ```
 
-The quoting rule for heredocs is the one to internalise:
+**The quotes around `'EOF'` matter.** With them, the text is taken exactly as it is. Without them, the shell replaces everything that starts with `$`, and `$5` would silently become nothing. For config files and code: with quotes.
 
-- `<<'EOF'` (**quoted** delimiter) → **no** variable/command expansion. Use this
-  when writing config or code that contains `$` and backticks.
-- `<<EOF` (unquoted) → `$VAR`, `$(cmd)`, and backticks expand.
-
-Both strip leading tabs when you use `<<-EOF`.
-
-### `tee` — write *and* see it
+**Writing to a file that belongs to root:** `sudo echo x > /etc/file` says "permission denied", although you said sudo. That's because `>` is done by **your** shell, and only `echo` gets the special rights. Do this instead:
 
 ```bash
-echo hello | tee out.txt          # write to file and show on stdout
-cmd 2>&1 | tee -a log.txt         # append, capture stderr too
-cmd | tee /dev/stderr > result    # send a copy to stderr
-sudo tee /etc/motd <<'EOF'        # write to a root-owned file with sudo
-EOF
+echo x | sudo tee /etc/file
 ```
 
-`tee` solves the classic `sudo echo x > /root/f` failure: the *redirect* is done
-by your unprivileged shell, so it fails even though `sudo echo` doesn't. `tee`
-runs as root, so its write succeeds.
+## 4. Looking inside
 
-## 4. Inspecting a file
+| Command | For |
+|---|---|
+| `cat file` | short files |
+| `less file` | long ones. `/word` searches, `q` leaves |
+| `head -n 20`, `tail -n 20` | the beginning, the end |
+| **`tail -f app.log`** | **watch it grow**. You'll have this open all day |
+| `wc -l file` | how many lines? |
+
+If the log file is replaced every night, `tail -f` keeps watching the old one. `tail -F` notices.
+
+## 5. Copy, move, delete
 
 ```bash
-cat file.txt              # dump it (fine for small files)
-less file.txt             # pager: /search, n/N, g/G, q to quit — use for big files
-head -n 20 file.txt       # first 20 lines (default 10)
-tail -n 20 file.txt       # last 20
-tail -f app.log           # follow a growing log (Ctrl-C to stop)
-tail -F app.log           # follow across rotation — better for prod logs
-nl file.txt               # numbered lines
-wc -l file.txt            # line count (also -w words, -c bytes)
-file archive.bin          # what is this, really? (uses magic bytes, not extension)
-stat file.txt             # size, inode, mode, all three timestamps
-du -sh dir/               # disk usage, human-readable, total only
-ls -la                    # already covered, but it's the quickest peek
+cp a.txt b.txt          # copy
+cp -r src backup        # a whole folder
+mv old.js new.js        # rename. There's no separate command for it
+mv a.txt folder/        # move
+rm a.txt                # delete
+rm -r folder            # a folder with everything in it
 ```
 
-`file` is underrated: on a system with no filename extensions, it's the only
-honest answer to "is this a gzip, a tar, or a text file?"
+**`cp` and `mv` overwrite without asking.** `mv a b` when `b` exists, and the old `b` is gone. With `-i`, they ask first.
 
-`stat` gives you the timestamps that matter for debugging:
+### The copy that ends up one level too deep
+
+The same command, twice, with two different results:
+
+```console
+$ cp -r src/ dst/ ; find dst
+dst  dst/a
+$ cp -r src/ dst/ ; find dst
+dst  dst/a  dst/src  dst/src/a
+```
+
+The first time, `dst` didn't exist, so it became the copy. The second time it did exist, so the copy went **into** it. Many tutorials say that the slashes at the end prevent this. With the Linux version of `cp`, they don't. This does:
 
 ```bash
-stat -c '%n %s %y' f      # GNU: name, size, mtime
-stat -f '%N %z %Sm' f     # BSD/macOS equivalent
+mkdir -p dst && cp -r src/. dst/        # "what's in src", every time the same
 ```
 
-## 5. Copy, move, rename
+### `rm` has no way back
 
-There is **no `rename` command** in the portable toolkit — `mv` *is* the rename.
+No bin, no undo. So look first: run it with `ls` instead of `rm`, and see what it would hit.
 
-```bash
-cp file.txt backup.txt            # copy a file
-cp -r src/ dst/                   # copy recursively
-cp -a src/ dst/                   # archive: -r + preserve perms/times/links
-cp -i a b                         # interactive: ask before overwriting
-cp -n a b                         # never overwrite
-cp -u a b                         # only if source is newer
-cp file.txt dir/                  # into a directory (trailing / makes it obvious)
+The worst case is a variable that's empty. Put `echo` in front, and you see what the shell would really run:
 
-mv old.txt new.txt                # rename
-mv file.txt dir/                  # move
-mv -i a b                         # ask before overwrite (alias it!)
-mv -n a b                         # refuse overwrite
-mv -v a b                         # verbose
+```console
+$ echo rm -rf "$BUILD_DIR/"*
+rm -rf /bin /boot /dev /etc /home ...
 ```
 
-Trailing-slash semantics will bite you:
+`BUILD_DIR` was never set, so `"$BUILD_DIR/"*` became `/*`, the whole computer. This isn't invented. In January 2015, exactly such a line in the start script of
+[Steam for Linux](https://www.theregister.com/2015/01/17/scary_code_of_the_week_steam_cleans_linux_pcs) deleted a user's files. One small change makes the shell refuse:
 
-```bash
-cp -r src dst     # if dst exists → dst/src/...   (nested!)
-cp -r src/ dst/   # clearer intent
-rsync -a src/ dst/   # rsync: trailing / on SOURCE means "contents of src"
-rsync -a src  dst/   # rsync: no slash means "the dir src itself" → dst/src
+```console
+$ echo rm -rf "${BUILD_DIR:?is not set}"/*
+bash: BUILD_DIR: is not set
 ```
 
-`rsync` is the right tool for anything large, resumable, or over a network —
-it's faster on re-runs and can delete extraneous files (`--delete`), show a
-dry run (`-n`), and preserve everything (`-a`). Use `rsync -an` first, always.
+## 6. Who may do what: permissions (For later)
 
-### Renaming many files
+Three groups of people (owner, group, everybody else) and three rights:
 
-```bash
-# rename extension, preview first
-for f in *.jpeg; do echo mv -- "$f" "${f%.jpeg}.jpg"; done
-for f in *.jpeg; do       mv -- "$f" "${f%.jpeg}.jpg"; done
-
-# GNU rename (util-linux)
-rename 's/\.jpeg$/\.jpg/' *.jpeg
-```
-
-Note `--` before filenames: it tells the command "stop parsing options", so a
-file named `-rf` can't be mistaken for a flag. Adopt it in scripts.
-
-## 6. Links: two different things called "link"
-
-```bash
-ln -s /opt/app/current/config.yml config.yml   # symbolic (soft) link
-ln target.txt hard.txt                          # hard link
-```
-
-| | Symlink | Hard link |
+| | On a file | On a **folder** |
 |---|---|---|
-| Points to | a **path** (a string) | the **inode** (the data) |
-| Survives target rename/move | ❌ breaks | ✅ |
-| Works across filesystems | ✅ | ❌ |
-| Can point to a directory | ✅ | ❌ (usually) |
-| Target deleted | link dangles ("broken symlink") | data survives until last link is gone |
-| `ls -l` shows | `l` + `->` | just a second name, higher link count |
+| `r` read | see what's in it | see the names |
+| `w` write | change it | **create and delete files in it** |
+| `x` execute | run it | go in |
 
-Every file's "real" identity is its inode. A hard link is another name for the
-same inode; that's why deleting one name doesn't delete data. This is why `df`
-and `du` disagree about disk usage — and why deleting a log file that a process
-still has open frees **no** space until the process closes it (classic
-"deleted the logs and the disk is still full" incident; the fix is `: > file` or
-`truncate -s 0 file`, or restart the process).
+The numbers you see everywhere are a sum: read 4, write 2, execute 1.
 
-## 7. Deleting: `rm`, `rmdir`
+| Number | Letters | For |
+|---|---|---|
+| `644` | `rw-r--r--` | normal files |
+| `755` | `rwxr-xr-x` | programs and folders |
+| `600` | `rw-------` | secrets: `.env`, SSH keys |
+| `777` | `rwxrwxrwx` | **never**. It means "anyone may change this" |
 
 ```bash
-rm file.txt            # delete a file
-rm -i file.txt         # ask first
-rm -r dir/             # recursive
-rm -rf dir/            # recursive + force: no prompts, no errors
-rmdir emptydir         # only works if empty (a safety feature)
+chmod +x deploy.sh         # may be run
+chmod 600 .env             # only for me
+sudo chown -R ada:ada .    # make these files mine again
 ```
 
-Reality check on `rm`:
+People often "solve" a permission problem with `chmod 777`. It does help, in the same way as taking the door off when you've lost the key. Find out **who** the program runs as (`whoami`, or `ps aux`), and give the files to that user.
 
-- **There is no trash can. There is no undo.** Recovery means filesystem
-  forensics or a backup.
-- `rm -rf *` in the wrong directory has ended careers. It also silently does
-  nothing when the directory is empty (no matches → literal `*`), which is why
-  `rm -rf ./some/deep/path` fails loudly and safely while `rm -rf $VAR/` with an
-  unset `$VAR` becomes `rm -rf /` — **always quote and always guard**:
+A detail that surprises people: whether you can delete a file depends on the **folder**, not on the file. A read-only file in a folder of your own can still be deleted.
+
+## 7. Links, and the disk that stays full (For later)
 
 ```bash
-# bad
-rm -rf $BUILD_DIR/*
-
-# good
-: "${BUILD_DIR:?BUILD_DIR is unset}" && rm -rf -- "${BUILD_DIR:?}"/*
+ln -s /srv/app/releases/42 current      # "current" now points there
 ```
 
-- Set a safety net if you can: `alias rm='rm -i'`, or better, use `trash-cli` so
-  deletes are reversible.
-- `rm -rf /` is refused by modern GNU `rm` (`--preserve-root`), but not every
-  system, and not every variant.
+A **symbolic link** is a signpost. Many deployments use one: upload version 43 next to 42, then turn the signpost. That takes no time, and turning it back is just as quick.
 
-## 8. Permissions, in the amount you need for file creation
+A **hard link** (`ln a b`, without `-s`) is a second name for the same file. The file only disappears when its last name is gone, **and no program has it open any more**. That explains a famous riddle:
 
-Files and dirs have three permission triples — owner, group, others — and the
-*meaning differs by type*:
+> The disk is full. You delete a log file of 40 GB. The disk is still full.
 
-| Bit | On a **file** | On a **directory** |
-|-----|---------------|--------------------|
-| `r` | read contents | **list** names (`ls`) |
-| `w` | modify contents | **create/delete** entries |
-| `x` | execute it | **enter it** (`cd`) / access by name |
+The server program still has it open, so it still exists, without a name. Empty it instead of deleting it: `: > app.log`. Or restart the program.
 
-That asymmetry is the single most useful thing to know: `x` on a directory is
-"can I traverse it", and `w` on a directory means "can I delete files in it" —
-which is why deleting a read-only file works if you own the *directory*.
+## In your language
 
-```bash
-chmod 755 dir/        # rwxr-xr-x
-chmod 600 secret.env  # rw------- (owner only)
-chmod +x script.sh    # add exec bit for everyone
-chmod u+x script.sh   # add exec bit for the owner only
-chmod -R g-w priv/    # recursive permission change
-chown me:staff file   # change owner:group (needs root for others' files)
-chgrp dev file
-```
+Your code does the same jobs, with nearly the same names:
 
-Numeric mode is just octal, one digit per triad, summing `r=4, w=2, x=1`:
+| | Make folders, like `mkdir -p` | Copy a folder | Delete a folder with contents |
+|---|---|---|---|
+| Node.js | `fs.mkdir(p, { recursive: true })` | `fs.cp(a, b, { recursive: true })` | `fs.rm(p, { recursive: true, force: true })` |
+| Python | `Path(p).mkdir(parents=True, exist_ok=True)` | `shutil.copytree(a, b)` | `shutil.rmtree(p)` |
+| Go | `os.MkdirAll(p, 0o755)` | `os.CopyFS(b, os.DirFS(a))` | `os.RemoveAll(p)` |
+| Java | `Files.createDirectories(p)` | nothing built in: walk through it | walk through it |
+| C# | `Directory.CreateDirectory(p)` | copy file by file | `Directory.Delete(p, true)` |
+
+Use these, and don't build a shell command out of text, such as `exec("cp -r " + name)`. If `name` comes from a user, that's [an open door](../../Security/20-api-security/01-injection.md).
+
+## Cheat sheet
 
 ```
-755 = 7 5 5 = rwx r-x r-x
-644 = rw- r-- r--      (typical file)
-600 = rw- --- ---      (private key, .env)
-777 = rwx rwx rwx      (never on purpose)
+mkdir -p a/b            always with -p
+>  replaces             >>  adds
+<<'EOF'                 with quotes: take it literally
+cp -r src/. dst/        the same result every time
+rm                      no undo. Try it with ls first
+"${VAR:?}"              refuse if it's empty
+600 secrets   644 files   755 programs and folders   777 never
 ```
 
-## 9. Putting it together: scaffold a project
+## Practice
 
-```bash
-set -euo pipefail
+A script says: `rm -rf $TMP_FOLDER/cache *.bak`. Find three things that worry you.
 
-proj=${1:?usage: scaffold.sh <project-name>}
+<details>
+<summary>Answer</summary>
 
-mkdir -p "$proj"/{src,test,docs,scripts}
-touch "$proj"/{README.md,src/index.js,test/index.test.js}
+1. If `TMP_FOLDER` is empty, it deletes `/cache`. Use `"${TMP_FOLDER:?}"/cache`.
+2. No quotes: if the folder is called `/tmp/my files`, it deletes `/tmp/my` and `files/cache`.
+3. `*.bak` depends on **where you are**. If a `cd` before it failed, that's a different folder.
 
-cat > "$proj"/.gitignore <<'EOF'
-node_modules/
-.env
-dist/
-EOF
+</details>
 
-cat > "$proj"/src/index.js <<'EOF'
-console.log('hello, ' + process.env.NODE_ENV);
-EOF
+---
 
-chmod +x "$proj"/scripts/*.sh 2>/dev/null || true
-echo "created $proj"
-```
-
-Notice three habits worth copying: `mkdir -p` (idempotent), `<<'EOF'` (no
-surprise expansion), and `set -euo pipefail` (fail fast). All three are covered
-in [Running scripts](./03-running-scripts.md).
+[← 01. Navigating directories](./01-navigating-directories.md) · [02 index](./README.md) · **Next:** [03. Running scripts](./03-running-scripts.md) →

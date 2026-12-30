@@ -1,353 +1,271 @@
 # Running Scripts
 
-A script is just a text file plus two decisions: **who interprets it** (the
-shebang) and **whether it's allowed to run** (the exec bit). Get those two right
-and the rest is conventions.
+> You've typed the same five commands three times today. Put them in a file, and it's one command. A script is nothing more than that. The difficult part is what happens
+> when line 3 fails.
 
-## 1. The four ways to run a file — and how they differ
+> **Verification:** all outputs were captured with bash 5 on Linux. The scheduler and service examples in section 7 are written from their documentation and weren't run.
 
-```bash
-./deploy.sh          # execute directly: needs exec bit + shebang
-bash deploy.sh       # hand it to bash explicitly: shebang and exec bit ignored
-sh deploy.sh         # hand it to sh (POSIX/dash — no bashisms)
-source deploy.sh     # run in the CURRENT shell
-. ./deploy.sh        # same thing, POSIX spelling
-```
+**New to this?** Read sections 1 to 5. The rest is **for later**.
 
-| | `./x.sh` | `bash x.sh` | `source x.sh` |
-|---|---|---|---|
-| Exec bit required | ✅ | ❌ | ❌ |
-| Shebang respected | ✅ | ❌ (bash forced) | ❌ (your shell) |
-| Runs in a **child** process | ✅ | ✅ | ❌ **current shell** |
-| Can change your env/cwd | ❌ | ❌ | ✅ |
-| `exit 1` ends… | the script | the script | **your shell** |
-| `$0` | `./x.sh` | `x.sh` | your shell's `$0` |
-| Sees your functions/aliases | ❌ | ❌ | ✅ |
+## 1. Your first script
 
-That middle block is the whole story: executed scripts get a copy of the
-environment, so `export` and `cd` inside them die with them. `source` is
-in-place inclusion — which is exactly why activating a virtualenv uses
-`source venv/bin/activate` (it must mutate your current shell's `PATH`) and why
-a stray `exit` in a sourced file closes your terminal.
-
-## 2. The shebang
-
-The first two bytes of an executable text file are `#!`, followed by the
-interpreter. The **kernel** reads this line to decide what program to launch.
+Make a file called `hello.sh`:
 
 ```bash
-#!/bin/bash                 # bash at a known, absolute path
-#!/bin/sh                   # POSIX shell (dash/busybox on many Linuxes)
-#!/usr/bin/env bash         # find `bash` on the caller's PATH
-#!/usr/bin/env python3      # find python3 on PATH
-#!/usr/bin/env -S node --enable-source-maps   # env with args (GNU coreutils 8.30+)
+#!/usr/bin/env bash
+echo "Hello, $1!"
 ```
 
-**`#!/usr/bin/env <prog>` vs an absolute path:**
+```console
+$ ./hello.sh Ada
+bash: ./hello.sh: Permission denied
+$ chmod +x hello.sh
+$ ./hello.sh Ada
+Hello, Ada!
+```
 
-- `#!/usr/bin/env python3` → works inside venvs, pyenv, asdf, nix, Homebrew
-  (`/opt/homebrew/bin/python3`), and anywhere a Python isn't at `/usr/bin`.
-  Use this for anything a human will run on their own machine.
-- `#!/usr/bin/python3` → pinned to that exact binary. Use in containers and
-  system packaging, where the path is known and must not vary. Some argue this is
-  *more* secure (no PATH hijack); it's certainly more predictable.
+Three things to notice:
 
-Rules the shebang lives by:
+- **The first line** says who should read this file. It's called the **shebang**. With `#!/usr/bin/env node`, it would be JavaScript. The ending `.sh` is only for people.
+- **`chmod +x`** says "this file may be run". New files may not.
+- **`$1`** is the first word after the name. `$2` is the second, and `"$@"` is all of them.
 
-- It must be the **very first line** — no blank line, no `# comment`, no BOM, no
-  leading whitespace.
-- It is length-limited (commonly 127 or 255 bytes including `#!`). Long
-  interpreter paths silently truncate.
-- **Windows line endings break it.** A `#!/bin/bash\r` file fails with
-  `bash^M: bad interpreter: No such file or directory` — one of the most common
-  confusing errors, fixed by `dos2unix` or `sed -i 's/\r$//' file`.
-- No shebang at all → the kernel returns `ENOEXEC` and your *shell* decides what
-  to do. `bash` will run it with itself, which makes behaviour shell-dependent.
-  Never rely on it.
+**Tell git about it.** Git remembers `chmod +x`. If you forget it, your script works for you and gives "permission denied" to everyone else. On Windows, set it with `git update-index --chmod=+x hello.sh`.
 
-## 3. Making a script executable
+## 2. Run it, or read it in?
 
 ```bash
-chmod +x deploy.sh         # add exec for ugo (subject to umask), not just the owner
-chmod u+x deploy.sh        # owner only — safer for personal scripts
-chmod 755 deploy.sh        # explicit: rwxr-xr-x
-ls -l deploy.sh            # confirm the x appears
-./deploy.sh                # now works
+./setup.sh         # run it
+bash setup.sh      # run it, without needing chmod +x
+source setup.sh    # read it in, as if you typed every line yourself
 ```
 
-Cost of skipping this: `bash: ./deploy.sh: Permission denied` (exit `126`).
+A script that you **run** gets a copy of your surroundings, like a guest who gets their own room. Whatever they move in there, your room stays the same. Here's a script that sets a variable and changes the folder:
+
+```console
+$ bash e.sh   ; echo "[$COLOR] $PWD"
+[] /home/ada                               nothing changed for you
+$ source e.sh ; echo "[$COLOR] $PWD"
+[blue] /tmp                                it happened in your own shell
+```
+
+That's why Python tells you to type `source venv/bin/activate`: it has to change **your** shell. And it's why an `exit` in a file you `source` closes your window.
+
+## 3. The line that every script needs
+
+Look at this innocent script:
 
 ```bash
-# Find scripts missing exec bit
-find scripts/ -name '*.sh' ! -perm -u+x
-# Fix them
-chmod u+x scripts/*.sh
+cd /nope
+echo "deleting everything in $PWD"
 ```
 
-**Git remembers the exec bit.** `chmod +x` in the repo and commit it, or every
-colleague gets "permission denied". If a script mysteriously loses its bit after
-checkout, check `git ls-files -s script.sh` — the mode should be `100755`, not
-`100644`. On Windows, `core.fileMode` can be off entirely; `git update-index
---chmod=+x script.sh` fixes it.
+The folder doesn't exist. What happens?
 
-## 4. Finding and running things on `PATH`
-
-Typing `deploy.sh` (no `./`) makes the shell search `$PATH` for an executable of
-that name. **The current directory is not on `PATH`** (deliberately — otherwise
-`cd`-ing into a malicious directory could execute `ls`).
-
-```bash
-command -v deploy.sh       # portable: prints path if runnable, else nothing
-which deploy.sh            # common, less reliable (may miss functions/aliases)
-type deploy.sh             # bash builtin: tells you if it's a function, alias, or file
-echo $PATH | tr ':' '\n'   # see the search order, left to right
-hash -r                    # forget cached command locations (after installing a binary)
+```console
+$ bash d.sh
+d.sh: line 1: cd: /nope: No such file or directory
+deleting everything in /tmp
 ```
 
-When `command not found` but you *know* it's installed, it's one of:
-
-1. Binary is not on `PATH` (add the dir).
-2. It's in a shell function/alias in an rc file that this shell didn't load.
-3. Wrong architecture or missing shared library (`ldd $(command -v prog)`).
-4. It's an npm `bin` — use `npx` or add `node_modules/.bin`.
-5. `hash` cached a stale path after a version switch.
-
-## 5. Arguments and exit codes
+**It just went on.** By default, a shell script ignores errors. Imagine an `rm -rf *` in the second line. So start every script with this:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
-
-echo "script: $0"           # $0  — how it was invoked
-echo "count:  $#"           # $#  — number of positional args
-echo "all:    $@"           # $@  — all args, quoted-safe; use "$@" not $*
-echo "first:  ${1:-none}"   # ${1:-default} — safe default
-
-name=${1:?usage: $0 <name>}  # error out with a message if $1 is unset/empty
-shift                        # drop $1, shifting the rest down
 ```
 
-**`"$@"` vs `$*`** — the classic subtlety:
+```mermaid
+flowchart LR
+  a["cd /nope<br/>fails"] -->|"normally"| b["next line runs<br/>in the wrong folder"]
+  a -->|"set -e"| c["stops here<br/>exit code 1"]
+  class b bad
+  class c good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
+| Part | Without it | With it |
+|---|---|---|
+| `-e` | goes on after an error | stops |
+| `-u` | a typing mistake in a variable name is just empty text | `NOPE: unbound variable`, and it stops |
+| `-o pipefail` | `false \| cat` counts as a success, because `cat` was fine | counts as a failure |
+
+The last one matters more often than you'd think: `npm test | tee test.log` would be "green" even when the tests fail.
+
+## 4. Always use quotes
 
 ```bash
-./s.sh "a b" c
-# "$@" → two args: "a b"  and  c        ← correct, preserves quoting
-# $*   → one string, split again into: a, b, c   ← loses the grouping
+for a in "$@"; do echo "[$a]"; done       # with quotes
+for a in $*;   do echo "[$a]"; done       # without
 ```
 
-Always `"$@"`. Always quote variables (`"$dir"`); unquoted expansion word-splits
-and glob-expands, which is how filenames with spaces break scripts.
+```console
+$ ./a.sh "my file.txt" b
+[my file.txt]
+[b]
+--
+[my]                                       one name became two
+[file.txt]
+[b]
+```
 
-### Option parsing
+Without quotes, the shell cuts at every space. So write `"$file"`, `"$@"`, `"$(pwd)"`, always. Even if there's no space today.
+
+The same goes for making sure that something was given:
 
 ```bash
-# Small scripts: a while loop
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -v|--verbose) verbose=1 ;;
-    -o|--output)  out=$2; shift ;;
-    -h|--help)    echo "usage: $0 [-v] [-o file]"; exit 0 ;;
-    --)           shift; break ;;
-    *)            echo "unknown option: $1" >&2; exit 2 ;;
-  esac
-  shift
-done
-
-# Real CLIs: getopts (POSIX, short options only) or a library
+name=${1:?usage: ./deploy.sh <name>}       # stops with this message if it's missing
+port=${2:-3000}                            # 3000 if it's missing
 ```
 
-### Exit codes
+## 5. What the exit code tells you
 
-`0` = success, anything else = failure. Your script should:
+A script should end with 0 if it worked, and with another number if it didn't. These have a fixed meaning, and you'll meet them in Docker and in CI:
 
-```bash
-exit 0                       # success
-exit 1                       # generic failure
-exit 2                       # commonly "bad usage" (matches getopts convention)
-printf 'fatal: %s\n' "reason" >&2   # errors go to stderr, not stdout
-exit 1
+| Code | Means | Usually |
+|---|---|---|
+| `0` | fine | |
+| `1` | something failed | read the output |
+| `2` | often: called in the wrong way | |
+| `126` | found it, and can't run it | `chmod +x` is missing, or Windows line endings |
+| `127` | command not found | not installed, or not in `PATH` |
+| `130` | stopped with Ctrl + C | |
+| **`137`** | killed, without a chance to clean up | in a container, usually **out of memory** |
+| `143` | asked to stop | normal, when you deploy a new version |
+
+Everything above 128 is "128 + the number of the signal". 137 is 128 + 9.
+
+**The strangest message of all:**
+
+```console
+$ ./w.sh
+bash: ./w.sh: /bin/bash^M: bad interpreter: No such file or directory
 ```
 
-Reserved-by-convention codes you'll meet:
+`/bin/bash` does exist! The file comes from Windows, where each line ends with an extra invisible character, shown as `^M`. Repair it with `sed -i 's/\r$//' w.sh`. Prevent it with a file called `.gitattributes` in your project, containing `*.sh text eol=lf`.
 
-| Code | Meaning |
-|------|---------|
-| `126` | found but not executable (or not a valid binary) |
-| `127` | command not found |
-| `128+N` | killed by signal N — `130` = SIGINT (Ctrl-C), `143` = SIGTERM, `137` = SIGKILL (often the OOM killer) |
-| `2` | on many tools: usage error; on `grep`: no match |
-
-`137` in a container's exit status is the single most useful diagnostic in Docker:
-it means SIGKILL, and SIGKILL almost always means **out of memory**.
-
-## 6. `set -euo pipefail` — the header every script should have
+## 6. Tidying up, and finding mistakes (For later)
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
-IFS=$'\n\t'
-```
-
-| Option | Effect |
-|--------|--------|
-| `-e` | exit immediately when a command fails |
-| `-u` | error on use of an **unset** variable (catches typos like `$PAYH`) |
-| `-o pipefail` | a pipeline fails if **any** stage fails, not just the last |
-| `IFS=$'\n\t'` | stop word-splitting on spaces (safer filename handling) |
-
-Without `pipefail`, `false | tee log` succeeds — because `tee` succeeded. That
-silently swallows failures in exactly the log-capturing lines you use most.
-
-`set -e` has well-known blind spots you must know:
-
-```bash
-# 1. Commands in a condition don't trigger -e (this is by design)
-if grep -q x f; then ...    # grep returning 1 is fine here
-cmd || handle_failure       # also fine, -e suppressed
-
-# 2. It doesn't apply inside command substitution in the same way
-out=$(false)                # DOES exit under -e in modern bash; verify with your version
-                            # but: out=$(some | pipeline) needs pipefail to catch it
-
-# 3. Failures inside a subshell/functions-with-conditions can be masked
-( cd /nope && ./x )         # subshell fails → script exits, good
-some_fn || true             # deliberately ignored
-
-# 4. Arithmetic and (( )) returning 0
-(( count++ ))               # returns non-zero when the result is 0 → exits under -e
-                            # write: (( count++ )) || true   or   count=$((count+1))
-```
-
-Practical style: don't sprinkle `|| true` to silence `-e` — that defeats it.
-Prefer explicit handling: `if ! cmd; then ...; fi`.
-
-Useful extras:
-
-```bash
-set -x        # trace: print each command before running (to stderr)
-set -v        # print input lines as read
-set -o errtrace   # inherit ERR trap into functions/subshells
 trap 'echo "failed at line $LINENO" >&2' ERR
-trap 'rm -f "$tmp"' EXIT        # cleanup that runs even on failure
+trap 'echo "cleaning up"' EXIT
+
+echo "step 1"
+false
+echo "never"
 ```
 
-Debug a failing script with `bash -x script.sh`, or `bash -x -o pipefail`.
-And run **`shellcheck script.sh`** — it catches unquoted variables, `[ ]` vs
-`[[ ]]`, `cd` without `|| exit`, and most of the foot-guns in this note. Wire it
-into CI.
+```console
+$ ./trap.sh
+step 1
+failed at line 6
+cleaning up
+```
 
-## 7. Running scripts in the background
+The `EXIT` part always runs, whether it worked or not. That's the right place for deleting temporary files.
+
+**To watch a script at work**, run it with `bash -x script.sh`. It shows each line before running it, with everything filled in. Careful: that includes passwords.
+
+**Install [ShellCheck](https://www.shellcheck.net).** It reads your script and finds missing quotes, and nearly everything else in this note.
+
+### Where `set -e` doesn't help
 
 ```bash
-./worker.sh &              # start in background, get a job number
-jobs                       # list background jobs in this shell
-fg %1                      # bring job 1 to the foreground
-bg %1                      # resume a suspended job in the background
-Ctrl-Z                     # suspend the foreground job (SIGTSTP)
-Ctrl-C                     # interrupt it (SIGINT)
-Ctrl-D                     # send EOF on stdin (not a signal — end of input)
+local x=$(false)        # goes on! "local" itself succeeded
+local x; x=$(false)     # stops
 
-nohup ./worker.sh > out.log 2>&1 &    # survive terminal close (SIGHUP ignored)
-disown %1                            # detach a job from this shell's job table
-setsid ./worker.sh                   # new session, fully detached
+((count++))             # stops, if count was 0, although nothing is wrong
+count=$((count + 1))    # does what you mean
 ```
 
-Reality: `nohup ... &` is fine for a quick-and-dirty long job, but for anything
-that matters use a **process supervisor** (systemd, Docker, supervisord, k8s).
-They give you restarts, logs, and resource limits; a backgrounded shell job gives
-you none of those, and dies with the machine.
+And within an `if`, or before `||`, errors are allowed, since you're dealing with them there.
 
-For interactive long-running work, use `tmux` or `screen` — a session you can
-detach from (`Ctrl-b d`) and reattach to over SSH. This is the standard way to run
-a long migration without risking a dropped connection.
+If a script grows beyond 50 lines or so, or needs lists and JSON, change to a real language. Nobody has ever regretted that.
 
-### Watching logs
+## 7. When nobody's watching (For later)
+
+"It works when I type it, but not at night." A script that runs by itself has **different surroundings**: another folder, hardly any variables, and a short `PATH`. You can try that without waiting for the night:
+
+```console
+$ env -i PATH=/usr/bin:/bin bash --noprofile --norc -c 'command -v node || echo "node: not found here"'
+node: not found here
+```
+
+There it is. My own `node` is somewhere else, and only my shell's settings know about that. So a script for a timer must bring everything with it:
 
 ```bash
-tail -f app.log                    # classic
-tail -F app.log                    # survives log rotation (use in prod)
-journalctl -u myservice -f         # systemd
-docker logs -f --tail 100 myctr    # containers
-kubectl logs -f deploy/api -c app  # k8s
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH=/usr/local/bin:/usr/bin:/bin
+cd "$(dirname "$0")"                        # the folder where this script is
 ```
+
+| Who starts it | Remember |
+|---|---|
+| **cron** (`0 3 * * * /srv/app/backup.sh >> /var/log/backup.log 2>&1`) | without `>>`, you'll never see the errors |
+| **systemd** | set `WorkingDirectory=`, `User=` and `EnvironmentFile=` |
+| **Docker** | end a start script with `exec node server.js`. Otherwise the shell gets the "please stop" and your app doesn't |
+| **CI** | an empty computer each time. Nothing from yesterday is there |
+
+**Don't leave a server running with `&`.** `node app.js &` dies when you close the window, or at the next restart, and nobody starts it again. That's a job for [systemd or Docker](../../Operations/28-docker-cicd-deployment/). For one long task over SSH, use `tmux`: you can close the laptop and come back later.
 
 ## 8. Scripts in other languages
 
-The same mechanics apply — the shebang just names a different interpreter.
+The first line decides. All three are started with `./name "a b" c`:
+
+| | First line | The words after the name | Exit code |
+|---|---|---|---|
+| Bash | `#!/usr/bin/env bash` | `"$@"` | `exit 3` |
+| Python | `#!/usr/bin/env python3` | `sys.argv[1:]` | `sys.exit(3)` |
+| Node.js | `#!/usr/bin/env node` | `process.argv.slice(2)` | `process.exitCode = 3` |
+
+Go, Java and C# are normally compiled first. For small things, there are `go run tool.go`, `java Tool.java` and, since .NET 10, `dotnet run tool.cs`.
+
+## In real projects
+
+- `scripts/deploy.sh`, `scripts/backup.sh`, `scripts/setup.sh`: nearly every company has them.
+- The `"scripts"` in a `package.json` are small shell lines. So everything here applies there too.
+- The start file of many Docker images: wait for something, prepare the database, then `exec` the app.
+
+## Cheat sheet
+
+```
+#!/usr/bin/env bash          line 1
+set -euo pipefail            line 2, always
+"$1"  "$@"  "$file"          always with quotes
+${1:?message}                stop if it's missing        ${2:-3000}  or use this
+chmod +x                     and commit it
+source x                     changes your own shell      ./x  doesn't
+bash -x script.sh            watch it work
+126 can't run   127 not found   137 killed, often out of memory
+```
+
+## Practice
+
+Your backup script has run every night for a month. Now you need the backup, and all the files are empty (0 bytes). The script says:
 
 ```bash
-#!/usr/bin/env python3
-# save as tool.py, chmod +x tool.py, run ./tool.py
-import sys
-print(f"args: {sys.argv[1:]}")
-sys.exit(0)
+#!/bin/bash
+pg_dump shop | gzip > backup.sql.gz
+echo "backup done"
 ```
 
-```bash
-#!/usr/bin/env node
-console.log("args:", process.argv.slice(2));
-process.exit(0);
-```
+What happened, and which three things would you change?
 
-```bash
-python3 tool.py arg      # explicit interpreter, no exec bit needed
-node tool.js
-```
+<details>
+<summary>Answer</summary>
 
-Cross-platform escape hatch when a shebang isn't reliable:
+`pg_dump` wasn't found or had no password, because the timer has other surroundings. `gzip` packed nothing at all, successfully, and the script went on to say "done".
 
-```bash
-exec python3 "$(dirname "$0")/tool.py" "$@"   # polyglot launcher
-```
+1. `set -euo pipefail`, so that it fails when `pg_dump` fails.
+2. Write the output to a log, and get a message when the exit code isn't 0.
+3. **Try to restore a backup** from time to time. A backup that nobody has ever restored is only a hope.
 
-## 9. Environment differences when scripts run "somewhere else"
+</details>
 
-The #1 cause of "works in my terminal, fails in cron/CI/container": the
-environment is different.
+---
 
-**cron** gives you a minimal environment: no `PATH` beyond `/usr/bin:/bin` (on
-many systems), a different `$HOME`, no `~/.bashrc` loaded (it's a non-interactive,
-non-login shell), and a working directory you didn't choose.
-
-```bash
-# Robust crontab entry — be explicit about everything
-SHELL=/bin/bash
-PATH=/usr/local/bin:/usr/bin:/bin
-0 3 * * * cd /srv/app && /bin/bash -lc './backup.sh' >> /var/log/backup.log 2>&1
-```
-
-**systemd** services also start with an almost-empty environment and no shell
-rc files:
-
-```ini
-[Service]
-User=app
-WorkingDirectory=/srv/app
-EnvironmentFile=/srv/app/.env
-Environment=NODE_ENV=production
-ExecStart=/srv/app/bin/start.sh
-```
-
-**Docker**: no init system, no login shell, `ENV` only what the image sets. If
-your entrypoint relies on a variable from your machine, it simply won't exist.
-
-**CI**: a clean checkout with none of your local dotfiles and none of your
-installed tools. Pin versions in the repo, don't rely on `$PATH` luck.
-
-The fix in all four cases is the same: **make the script self-sufficient** —
-absolute paths or explicit `PATH`, explicit `cd`, no reliance on aliases or
-interactive-shell settings.
-
-## 10. Checklist before you hand a script to someone else
-
-- [ ] Shebang with `#!/usr/bin/env bash` (or `/bin/sh` if genuinely POSIX)
-- [ ] `set -euo pipefail` near the top
-- [ ] All variables quoted: `"$var"`
-- [ ] `"$@"` for arguments, `--` before file arguments
-- [ ] Usage message + non-zero exit on bad input (exit `2`)
-- [ ] Errors to `stderr`, normal output to `stdout`
-- [ ] No hardcoded absolute paths into someone's home directory
-- [ ] `mkdir -p` (idempotent), `trap ... EXIT` for cleanup
-- [ ] Exec bit committed in git (`100755`)
-- [ ] Passes `shellcheck`
-- [ ] Unix line endings
+[← 02. Creating files and folders](./02-creating-files-and-folders.md) · [02 index](./README.md) · **Next:** [04. Environment variables](./04-environment-variables.md) →
