@@ -1,265 +1,136 @@
 # CommonJS Modules (`require` / `module.exports`)
 
-CommonJS is Node's original module system, and despite ESM being the standard,
-a huge share of the npm ecosystem — and most existing Node code — is CJS. You
-need both.
+> A single file with 3,000 lines works. But nobody finds anything in it, and two people can't work on it at the same time. So you split it. This is the older way of doing that, and you'll find it in most existing projects.
 
-## 1. Exporting
+> **Verification:** run with Node.js 26.15.
 
-Every CJS file has a `module` object and an `exports` alias. Whatever
-`module.exports` refers to at the end of the file is what `require()` returns.
+**Starting a new project?** Use [ES modules](./05-es-modules.md). Read this one so that you understand the others.
 
-```js
-// math.js
-function add(a, b) { return a + b; }
-const PI = 3.14159;
-
-module.exports = { add, PI };          // ✅ the explicit, always-correct form
-```
-
-The three styles you'll meet:
+## 1. Give and take
 
 ```js
-// 1. Object of members (most common)
-module.exports = { add, PI };
+// price.js
+const TAX = 0.2;                                  // stays in here
+function withTax(price) { return price * (1 + TAX); }
 
-// 2. Attaching to the exports alias (equivalent, while the alias still points
-//    at module.exports)
-exports.add = add;
-exports.PI = PI;
-
-// 3. Single value / function / class (a "default" export in effect)
-module.exports = function parse(x) { /* ... */ };
-module.exports = class Client { /* ... */ };
+module.exports = { withTax };                     // this is what others get
 ```
-
-## 2. The `exports` alias trap
-
-`exports` is just a local variable initialised to `module.exports`. Reassigning it
-**breaks the link**, and the module exports an empty object:
 
 ```js
-// bad.js
-exports = { replaced: true };          // ❌ reassigns the local, not module.exports
+// app.js
+const { withTax } = require('./price');
+console.log(withTax(10));                         // 12
 ```
 
+`require` runs the other file and gives you its `module.exports`. Nothing else gets out. `TAX` stays private.
+
+## 2. What you may write in the brackets
+
+| Written like this | Means |
+|---|---|
+| `require('node:fs')` | built into Node |
+| `require('express')` | a package in `node_modules` |
+| `require('./price')` | **my own file**, next to this one |
+| `require('../config')` | my own file, one folder up |
+| `require('./data.json')` | a JSON file, already turned into an object |
+
+The most common mistake: `require('price')` without `./`. Node then looks for a **package** called "price", and says `Cannot find module 'price'`.
+
+## 3. The trap with `exports`
+
+There's a short form, `exports.withTax = …`. It works, but this doesn't:
+
+```js
+exports = { replaced: true };       // ❌
 ```
-$ node -e 'console.log(require("./bad"))'
+
+```console
+$ node -p 'require("./bad.cjs")'
 {}
-$ node -e 'console.log(require("./good"))'   // good.js: module.exports = { proper: true }
-{ proper: true }
 ```
 
-Both verified just now. The rule:
+Empty, and no error message! `exports` is only a second name for the same object. If you put something else into it, only your local name changes, and `module.exports` stays as it was. Always write `module.exports = …`, and you'll never have this problem.
 
-- `exports.foo = …` ✅ (mutating the object that `module.exports` points to)
-- `module.exports = …` ✅ (rebinding the export)
-- `exports = …` ❌ (rebinding a local variable and losing the object)
-
-Never mix the two styles in one file — pick `module.exports` and be done.
-
-## 3. Requiring
+## 4. It runs only once
 
 ```js
-const path = require('node:path');          // built-in (prefer the node: prefix)
-const express = require('express');         // from node_modules
-const { add } = require('./math');          // relative — './' REQUIRED
-const config = require('../config/app.js');
-const pkg = require('./package.json');      // JSON is supported natively
-const mod = require('/abs/path/mod');       // absolute
+// db.js
+console.log('connecting…');
+module.exports = createPool();
 ```
 
-`require` returns a **value synchronously**. It is not a promise and never
-returns `undefined` unless the module exports `undefined`.
+If five files `require('./db')`, it says "connecting…" **once**, and all five get the same pool. That's exactly what you want for a database.
 
-### Relative paths are mandatory
+It also means that a variable in a module is shared by the whole program, and by all visitors. For a database pool, that's good. For "the current user", it's a [serious bug](../04-nodejs-core/02-node-vs-browser-js.md).
 
-```js
-require('math')        // ❌ looks in node_modules / built-ins, NOT './math'
-require('./math')      // ✅
+## 5. When two files need each other (For later)
+
+`a` needs `b`, and `b` needs `a`. Node can't finish either one first. So it gives `b` an `a` that's **only half ready**:
+
+```mermaid
+sequenceDiagram
+  participant A as ca.cjs
+  participant B as cb.cjs
+  Note over A: loaded = false
+  A->>B: require
+  B->>A: require
+  A-->>B: here's what I have so far
+  Note over B: sees loaded = false
+  B-->>A: finished
+  Note over A: loaded = true
 ```
 
-That's why `require('lodash')` and `require('./lodash')` are completely different
-lookups. Bare specifiers (`'math'`) go through `node_modules`; anything starting
-with `./`, `../`, or `/` is a path.
-
-### Extensions are optional
-
-```js
-require('./math')        // tries ./math, ./math.js, ./math.json, ./math.node
-require('./math.js')     // explicit (required in ESM!)
-require('./data.json')
-require('./some-dir')    // → package.json "main", else index.js / index.json / index.node
-```
-
-Verified directory behaviour with `dir/package.json = {"main":"main.js"}`:
-
-```
-require('./dir') → from dir package main
-```
-
-and with only `dir2/index.js`:
-
-```
-require('./dir2') → index.js
-```
-
-## 4. Caching — modules are singletons
-
-`require` caches by **resolved absolute filename**. The second `require` of the
-same file returns the *same object*, without re-executing it.
-
-```js
-require('./a.js') === require('./a.js')     // true
-```
-
-That is the mechanism behind module-level state:
-
-```js
-// db.js — one shared connection pool for the whole process
-const pool = createPool(...);
-module.exports = pool;      // every importer shares this instance
-```
-
-It's also how tests leak state into each other: a module that remembers something
-keeps remembering it across test files in the same process.
-
-### Inspecting and busting the cache
-
-```js
-require.cache                       // { '/abs/path.js': Module { … }, … }
-Object.keys(require.cache)
-require.resolve('./math')           // '/srv/app/math.js' — path without loading
-delete require.cache[require.resolve('./math')];   // force re-execution
-```
-
-Cache-busting caveats: deleting one entry doesn't delete **its** dependencies, and
-anything already holding a reference to the old exports keeps it. Cold-reload
-scenarios (config reload, test isolation) are exactly why tools like `nodemon` and
-Jest restart or sandbox the whole process instead.
-
-## 5. Circular dependencies: partial exports
-
-Two modules requiring each other is resolved by handing out whatever has been
-exported **so far**.
-
-```js
-// c1.js
-exports.loaded = false;
-const b = require('./b');
-exports.loaded = true;
-exports.sawB = b.seenA;
-```
-
-```js
-// b.js
-const a = require('./c1');
-exports.seenA = a.loaded;
-```
-
-```
-$ node -e 'console.log(require("./c1"))'
+```console
+$ node -p 'require("./ca.cjs")'
 { loaded: true, sawB: false }
 ```
 
-`b` saw `loaded === false`, because `c1` hadn't finished executing when `b` ran.
-This is **not an error** — it silently produces a partially-initialised value,
-which is the worst kind of failure:
+No error, just something missing. Later you'll read `TypeError: sendMail is not a function`, although you can see the function in the file. **If you ever get this message for a function that clearly exists, look for a circle.**
 
-```js
-// The classic symptom
-TypeError: someModule.doThing is not a function
-// …because someModule was an empty object at the time it was captured
+The solution: move what both need into a third file. A circle nearly always says that two files are really doing one job.
+
+| Language | What happens in a circle |
+|---|---|
+| Node, CommonJS | silently half ready |
+| Node, ES modules | an error, if it's used too early |
+| Python | `ImportError: cannot import name …` |
+| Go | isn't even built: `import cycle not allowed` |
+| Java, C# | allowed within one project |
+
+(The first four were run.)
+
+## 6. Old and new together
+
+**You have `require` and want a new package that only knows `import`.** Since Node 22.12, that simply works:
+
+```console
+$ node -p 'require("./esm.mjs")'
+[Module: null prototype] { __esModule: true, default: 'd', x: 42 }
 ```
 
-Fix the design (extract the shared piece into a third module), or defer the
-require into the function body instead of the top level. ESM handles cycles
-differently (live bindings + TDZ errors) — see
-[How the module system works](./06-how-module-system-works.md).
+Look at `default`: with `export default`, you need `require('…').default`. In older versions of Node you got `ERR_REQUIRE_ESM`, and many answers on the internet are still about that.
 
-## 6. `require.main === module` — is this the entry point?
+There's one exception. If the other file has an `await` at the top, you get `ERR_REQUIRE_ASYNC_MODULE`. Then write `const x = await import('…')` inside an async function.
 
-```js
-if (require.main === module) {
-  main();                 // run directly: node script.js
-} else {
-  // required as a library: don't execute
-}
-module.exports = { main };
-```
+## Things people get wrong
 
-Verified:
+| Mistake | Better |
+|---|---|
+| `require('price')` for your own file | `require('./price')` |
+| `exports = …` | `module.exports = …` |
+| `` require(`./plugins/${name}`) `` with a name from a user | they could load any file. Use a fixed list |
+| `require` in the middle of a function that runs for every request | at the top. The first call reads from the disk and blocks everybody |
+
+## Cheat sheet
 
 ```
-$ node entry.js     → run directly
-$ node -e 'require("./entry")' → imported
+module.exports = { a, b }              give
+const { a } = require('./file')        take. "./" for your own files!
+runs once                              everybody shares it
+"x is not a function", but it exists   look for a circle
+.cjs                                   always CommonJS
 ```
 
-ESM equivalent:
+---
 
-```js
-import { pathToFileURL } from 'node:url';
-if (import.meta.url === pathToFileURL(process.argv[1]).href) main();
-```
-
-## 7. What CJS is bad at
-
-- **Static analysis.** `require(expr)` with a computed path can't be resolved by
-  bundlers, linters, or `node --experimental-*` tooling:
-
-  ```js
-  const plugin = require(`./plugins/${name}`);   // bundlers can't see this
-  ```
-
-- **Tree shaking.** Exports are a mutable object determined at runtime, so a
-  bundler can't prove which properties are unused.
-- **Async loading.** `require` is synchronous, so it blocks the event loop while
-  it reads and compiles the file. That's fine at startup, bad in a hot path.
-- **Top-level await.** Not possible — the module body must complete synchronously.
-- **Interop friction with modern packages** that ship ESM-only.
-
-## 8. `require()` of an ES module (newer Node)
-
-Historically `require` of ESM threw `ERR_REQUIRE_ESM`. Newer Node versions allow
-it when the ESM graph is synchronous (no top-level `await`):
-
-```js
-// esm.mjs
-export const x = 42;
-export default 'd';
-```
-
-```
-$ node -e 'console.log(require("./esm.mjs"))'
-{ __esModule: true, default: 'd', x: 42 }
-```
-
-Verified on Node 22. Note the namespace object shape: `default` plus the named
-exports. This helps CJS packages consume ESM dependencies, but it's recent
-behaviour — if you must support older Node, don't rely on it.
-
-## 9. Summary
-
-```js
-// Export
-module.exports = { a, b };      // preferred
-exports.a = a;                  // fine, until you reassign exports
-
-// Import
-const { a } = require('./x');   // relative REQUIRED
-require('node:fs')              // built-in
-require('lodash')               // node_modules
-```
-
-Facts to carry forward:
-
-- **Synchronous and blocking** — the file is read and executed before `require`
-  returns.
-- **Cached by resolved filename** — every importer shares one instance, which is
-  why module-level state acts as a singleton.
-- **Cycles produce partial exports** silently, not errors.
-- `__dirname` / `__filename` / `require` / `module` all exist here, and none of
-  them exist in ESM.
-- `.cjs` forces CommonJS even inside a `"type": "module"` package.
-- Resolution: `./`/`../` are paths, bare specifiers go to `node_modules`, and
-  extensions are optional.
+[← 03. Global objects](./03-global-objects.md) · [05 index](./README.md) · **Next:** [05. ES modules](./05-es-modules.md) →

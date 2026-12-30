@@ -1,118 +1,68 @@
 # Node.js Essentials
 
-The mechanics of actually *running* Node code: the prompt, the entry point, the
-globals you get for free, and the module system that stitches files together.
+> You can write JavaScript. Now, how do you start it, give it settings, and split it into several files without everything falling apart?
 
-## Contents
+> **Verification:** every output in this topic was captured with Node.js 26.15. The Python and Go examples were run with Python 3.14 and Go 1.27.
 
-1. [REPL](./01-repl.md) — the interactive prompt, dot-commands, and what it's
-   good for.
-2. [Running .js files](./02-running-js-files.md) — entry points, args, exit codes,
-   the useful flags, and how a file's module type is decided.
-3. [Global objects](./03-global-objects.md) — `__dirname`, `__filename`,
-   `process`, and the difference between real globals and CJS wrapper params.
-4. [CommonJS modules](./04-commonjs-modules.md) — `require` / `module.exports`,
-   caching, the `exports` alias trap, circular requires.
-5. [ES Modules](./05-es-modules.md) — `import` / `export`, `import.meta`, top-level
-   await, JSON imports, interop.
-6. [How the module system works](./06-how-module-system-works.md) — the CJS
-   wrapper function, resolution algorithm, ESM's three phases, dual-package hazard.
+## The picture to keep in mind
 
-## The mental model
+A program is **one file that you start**, and the files that it asks for, and the files that those ask for:
 
-**A Node process is one entry file plus a graph of modules that import each other.**
-
-```
-node app.js
-     │
-     ├─ the entry file is loaded and executed
-     ├─ each `require`/`import` is resolved to a file on disk
-     ├─ each resolved file is executed ONCE, then cached
-     └─ the process stays alive while there's pending work (I/O, timers, handles)
-        and exits when there isn't
+```mermaid
+flowchart LR
+  you["node app.js"] --> app["app.js"]
+  app --> routes["routes.js"] --> db["db.js"]
+  app --> db
+  app --> ex["express<br/>from node_modules"]
 ```
 
-Three consequences that explain most "why did it do that?" moments:
+Three rules explain most surprises:
 
-1. **Modules are singletons.** Loading twice gives you the same instance, so
-   module-level state is process-wide state.
-2. **Load order is execution order.** Top-level side effects run when the module is
-   first required — not when you'd prefer.
-3. **Nothing is global unless Node says so.** `__dirname` and `require` are
-   *parameters* of a function Node wraps your file in, which is why they vanish in
-   ESM.
+1. **Every file runs only once**, even if ten others ask for it. Here, `routes.js` and `app.js` share the same `db.js`, with the same single database connection. That's very practical.
+2. **What's in a file stays in that file.** Others only see what you `export`.
+3. **The program ends when there's nothing left to wait for.** A server waits for visitors, so it stays.
 
-## Which module system am I in?
+## Notes
 
-```
-                    ┌──────────────────────┐
-   file ends in     │ .mjs        → ESM    │
-   ───────────────▶ │ .cjs        → CJS    │
-                    │ .js → nearest        │
-                    │        package.json  │
-                    │        "type":       │
-                    │        "module" → ESM│
-                    │        else → CJS    │
-                    │        (or syntax    │
-                    │         detection)   │
-                    └──────────────────────┘
-```
-
-Quick runtime check:
-
-```js
-// CJS
-typeof module !== 'undefined' && typeof require === 'function'
-
-// ESM
-typeof import.meta !== 'undefined'
-```
-
-## One-line comparison
-
-| | CommonJS | ESM |
+| # | Note | Answers |
 |---|---|---|
-| Load | `require` | `import` |
-| Export | `module.exports` | `export` |
-| Timing | sync, at call site | async, whole graph first |
-| `__dirname` | ✅ | ❌ → `import.meta.dirname` |
-| Extensions | optional | **required** |
-| Top-level `await` | ❌ | ✅ |
-| Bindings | snapshot | live |
-| Tree-shakeable | ❌ | ✅ |
+| 1 | [REPL](./01-repl.md) | How can I quickly try something? |
+| 2 | [Running `.js` files](./02-running-js-files.md) | Options, arguments, exit codes, debugging |
+| 3 | [Global objects](./03-global-objects.md) | What can I use without importing it? Where am I? |
+| 4 | [CommonJS](./04-commonjs-modules.md) | the old way: `require` |
+| 5 | [ES modules](./05-es-modules.md) | the new way: `import` |
+| 6 | [How modules work](./06-how-module-system-works.md) | For later: what happens behind the scenes |
 
-## Practical recommendation for new code
+## Why are there two ways?
 
-**Use ESM.** It's the standard, it's what browsers use, it's what tooling optimises
-for, and the ecosystem has largely moved. Concretely:
+When Node was made in 2009, JavaScript had no way to split code into files. So Node invented one: `require`. In 2015, the language got its own: `import`. Both work, and you'll meet both.
+
+| | CommonJS (old) | ES modules (new) |
+|---|---|---|
+| Get something | `const fs = require('node:fs')` | `import fs from 'node:fs'` |
+| Give something | `module.exports = { add }` | `export { add }` |
+| Also works in the browser | no | yes |
+| `await` at the top of a file | no | yes |
+| Ending needed: `./math.js` | no | **yes** |
+
+**For new projects, use `import`.** Put this in your `package.json`:
 
 ```json
 { "type": "module" }
 ```
 
-```js
-import fs from 'node:fs/promises';
-import path from 'node:path';
+Learn to read `require` as well. Most older projects, tutorials and answers on the internet use it.
 
-const dir = import.meta.dirname;
-export const load = async (name) => JSON.parse(await fs.readFile(path.join(dir, name), 'utf8'));
-```
+## In other languages
 
-Then use `createRequire` for the rare CJS-only dependency, and keep `.cjs` for the
-occasional config file that a tool insists on loading with `require`. Don't mix
-systems inside one file — the loader can't always tell what you meant
-(`ERR_AMBIGUOUS_MODULE_SYNTAX`).
+| Language | Splitting code | Runs once? |
+|---|---|---|
+| Node.js | a file is a module | yes |
+| Python | a file is a module: `from shop import price` | yes |
+| Go | a **folder** is a package. Names with a capital letter are visible outside | yes |
+| Java | a class for each file, in packages | a class is loaded once |
+| C# | classes in namespaces, in projects | a class is loaded once |
 
-## Version notes
+---
 
-These examples were run on **Node v22.22.3**, and outputs quoted verbatim come
-from that runtime. Behaviours that depend on version:
-
-| Behaviour | Needs |
-|---|---|
-| `require()` of a sync ES module | Node 22.12+ / 23 |
-| Module syntax detection for `.js` | Node 22.7+ (default), unflagged later |
-| `import.meta.dirname` / `.filename` | Node 20.11+ |
-| `import … with { type: 'json' }` | Node 22 (older: `assert`) |
-| `--env-file` | Node 20.6+ |
-| TypeScript type stripping | Node 22.6+ (`--experimental-strip-types`), on by default later |
+[← 04. Node.js core](../04-nodejs-core/) · [Foundations](../README.md) · **Next:** [01. REPL](./01-repl.md) →

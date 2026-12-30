@@ -1,332 +1,187 @@
 # ES Modules (`import` / `export`)
 
-ESM is the standard module system (the same one browsers use). It's **static**,
-**asynchronous**, and **strict by default** — three properties that make it
-better tooling-wise than CommonJS, and occasionally surprising.
+> The official way to split JavaScript into files. It's the same in Node, in the browser, and in every new project. And it finds your typing mistakes **before** the program starts.
 
-## 1. Syntax
+> **Verification:** run with Node.js 26.15.
+
+**New to this?** Read sections 1 to 3.
+
+## 1. Give and take
 
 ```js
-// lib/math.js
-export const PI = 3.14159;                 // named export
-export function add(a, b) { return a + b; }
-export class Vector {}
-const hidden = 1;                           // not exported
-
-export default function multiply(a, b) {    // default export — one per module
-  return a * b;
-}
-
-// You can also group:
-// export { add, PI };
+// price.js
+const TAX = 0.2;                                             // stays in here
+export function withTax(price) { return price * (1 + TAX); }
+export const currency = 'EUR';
 ```
 
 ```js
 // app.js
-import multiply from './lib/math.js';                 // default
-import { add, PI } from './lib/math.js';              // named
-import { add as plus } from './lib/math.js';          // rename
-import * as math from './lib/math.js';                // namespace object
-import multiply, { add } from './lib/math.js';        // both
-import 'side-effect-only.js';                          // for side effects
+import { withTax, currency } from './price.js';
+console.log(withTax(10), currency);                          // 12 EUR
 ```
 
-Re-exports (a barrel file):
+To switch it on, put `"type": "module"` in your `package.json`. Or call the file `price.mjs`.
 
-```js
-export { add } from './math.js';
-export * from './math.js';
-export * as math from './math.js';
-export { default as multiply } from './math.js';
-```
+There are several ways of writing it, and you'll see them all:
 
-Dynamic import (asynchronous, works anywhere — including CJS):
-
-```js
-const { add } = await import('./math.js');
-const mod = await import(`./plugins/${name}.js`);      // computed paths OK here
-
-// Conditional loading
-if (process.env.NODE_ENV === 'development') {
-  const { default: inspector } = await import('./devtools.js');
-  inspector();
-}
-```
-
-## 2. The properties that matter
-
-### Imports are hoisted and static
-
-```js
-console.log(add(1, 2));        // works — imports are hoisted
-import { add } from './math.js';
-```
-
-You cannot do this:
-
-```js
-if (condition) {
-  import { x } from './x.js';     // ❌ SyntaxError — import is top-level only
-}
-```
-
-That restriction is the point: the module graph can be computed **without running
-any code**, which enables tree shaking, static analysis, and parallel loading. Use
-`await import()` when you need it conditional.
-
-### Bindings are live, not copies
-
-```js
-// counter.js
-export let count = 0;
-export const increment = () => { count++; };
-```
-
-```js
-import { count, increment } from './counter.js';
-increment();
-console.log(count);            // 1 — sees the live binding
-```
-
-The importer sees updates to the exporter's variable. That's genuinely different
-from CommonJS, which hands you a snapshot of `module.exports`. This is also how
-circular imports sometimes work in ESM where they'd fail in CJS.
-
-Imported bindings are **read-only**:
-
-```js
-import { count } from './counter.js';
-count = 5;      // ❌ TypeError: Assignment to constant variable
-```
-
-### Mandatory file extensions
-
-```js
-import { add } from './math.js';      // ✅
-import { add } from './math';         // ❌ ERR_MODULE_NOT_FOUND
-import { add } from 'math';           // bare specifier → node_modules / built-in
-```
-
-Node does **no** extension guessing for ESM relative imports. Bundlers and
-TypeScript (with `moduleResolution: bundler`) hide this, so it bites you the first
-time you run the same code directly with `node`.
-
-### Strict mode and `this`
-
-ESM is **always strict mode**, no `"use strict"` needed. And:
-
-```js
-console.log(typeof this);     // 'undefined' at module top level
-```
-
-Verified: `TLA: 7 | this: undefined`. In CJS, top-level `this` is
-`module.exports`.
-
-### No `require`, `__dirname`, `__filename`
-
-Verified in a `.mjs` file:
-
-```
-typeof __dirname: undefined
-typeof require: undefined
-```
-
-Replacements:
-
-```js
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
-import { createRequire } from 'node:module';
-
-const __dirname = import.meta.dirname;          // Node 20.11+
-const require = createRequire(import.meta.url); // if you really need CJS interop
-```
-
-## 3. `import.meta`
-
-Metadata about the current module:
-
-```js
-import.meta.url          // 'file:///srv/app/src/index.mjs'
-import.meta.filename     // '/srv/app/src/index.mjs'      (Node 20.11+)
-import.meta.dirname      // '/srv/app/src'                (Node 20.11+)
-import.meta.resolve('./x.js')   // resolve a specifier to a URL
-import.meta.main         // (newer Node) true if this file is the entry point
-```
-
-Building a path next to your module:
-
-```js
-const dataUrl = new URL('./data.json', import.meta.url);   // a URL object
-const dataPath = path.join(import.meta.dirname, 'data.json');
-```
-
-`import.meta.url` is a **URL**, so `'/a b/c.mjs'` becomes `'.../a%20b/c.mjs'`.
-Never do `import.meta.url.replace('file://', '')` — use `fileURLToPath`.
-
-## 4. Top-level await
-
-```js
-// db.mjs
-const client = await connect(process.env.DATABASE_URL);
-export default client;
-```
-
-Legal in ESM (Node 14.8+), illegal in CJS. Two consequences:
-
-1. A module with TLA makes its **importers** wait — the graph is evaluated
-   asynchronously. That's a real startup ordering property, not just sugar.
-2. Such a module can't be `require()`d (CJS is synchronous), which is exactly the
-   limitation behind `ERR_REQUIRE_ESM` / `ERR_REQUIRE_ASYNC_MODULE`.
-
-Prefer `await` at the module top level for one-time initialisation, and be aware
-that every consumer now depends on your async timing.
-
-## 5. Turning on ESM in Node
-
-| Mechanism | Effect |
+| Write | Means |
 |---|---|
-| `"type": "module"` in `package.json` | `.js` files in that package are ESM |
-| `.mjs` extension | always ESM, regardless of `package.json` |
-| `.cjs` extension | always CommonJS |
-| `node --input-type=module -e '…'` | eval stdin/`-e` as ESM |
-| Syntax detection | Node 22.7+ runs a `.js` with ESM syntax as ESM even without `"type"` |
+| `import { withTax } from './price.js'` | this one thing |
+| `import { withTax as add } from './price.js'` | but call it `add` here |
+| `import * as price from './price.js'` | everything, as `price.withTax` |
+| `import express from 'express'` | the **main thing** of that file (`export default`) |
+| `import './setup.js'` | just run it |
 
-**Be explicit.** Rely on `"type": "module"` or the extension; detection is a
-convenience with a double-parse cost and ambiguous edge cases (see
-[Running .js files](./02-running-js-files.md) §2).
+**With or without `{ }`?** With: things with a name. Without: the one `default` thing, and you can give it any name.
 
-```json
-{
-  "name": "app",
-  "type": "module",
-  "exports": {
-    ".": {
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
-    }
-  }
-}
+For your own code, prefer names. Then your editor finds every place, and a typing mistake is noticed:
+
+```console
+$ node noname.mjs
+SyntaxError: The requested module './esm.mjs' does not provide an export named 'y'
 ```
 
-## 6. Importing JSON and other non-JS
+That came **before the first line ran**. With `require`, you'd have got `undefined`, and an error much later, in production.
 
-JSON imports need an **import attribute** (the `assert` syntax is deprecated and
-removed):
+## 2. The ending isn't optional
 
-```js
-import data from './package.json' with { type: 'json' };
-console.log(data.version);          // verified working
+This is everyone's first error with modules:
+
+```console
+$ node noext.mjs
+Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/home/ada/shop/esm'
 ```
 
-Alternatives that avoid the syntax entirely and are often better:
+`import './price'` doesn't work. It has to be `'./price.js'`. A folder doesn't work either: write `'./routes/index.js'`.
 
-```js
-import { readFileSync } from 'node:fs';
-const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+"But in my React project it works without!" Yes, because a tool (Vite, webpack) goes over your code there and adds it. Node takes your code as it is.
 
-// or Node 20.10+ / 22
-const pkg2 = JSON.parse(await readFile(new URL('./package.json', import.meta.url)));
+## 3. What's different from `require`
+
+| | `require` | `import` |
+|---|---|---|
+| Where | anywhere | only at the top of the file |
+| Folder of this file | `__dirname` | `import.meta.dirname` |
+| Is this the file that was started? | `require.main === module` | `import.meta.main` |
+| `await` outside of a function | no | **yes** |
+| Loading JSON | `require('./a.json')` | `import a from './a.json' with { type: 'json' }` |
+
+```console
+$ node m.mjs
+main: true m.mjs
+$ node m2.mjs          (which imports m.mjs)
+main: false m.mjs
 ```
 
-Runtime import attributes are supported in Node 22; older toolchains need
-`assert { type: 'json' }`. Check your target before copy-pasting either.
+That's practical for a file that others can import, but that also does something when you start it directly.
 
-## 7. Interop
-
-### ESM importing CommonJS
+**`await` at the top** makes starting an app simple:
 
 ```js
-import express from 'express';              // module.exports → the default export
-import { Router } from 'express';           // named exports via static analysis
+const db = await connect(process.env.DATABASE_URL);     // no function around it
+const app = createApp(db);
+app.listen(3000);
 ```
 
-Node's cjs-module-lexer inspects `module.exports` assignments to synthesise named
-exports. It's best-effort: dynamically built exports
-(`module.exports[dynamic] = …`) won't be detected, and you'll get
-`SyntaxError: The requested module does not provide an export named 'X'`. The
-safe form is always the default import:
+Only do that in your start file, though. If a small helper file waits ten seconds at the top, everyone who imports it waits as well.
+
+## 4. Loading something only when it's needed
+
+`import` at the top is always loaded. If you only need something sometimes, use it like a function:
 
 ```js
-import pkg from 'cjs-package';
+app.post('/invoices/:id/pdf', async (req, res) => {
+  const { createPdf } = await import('./pdf.js');      // big, and rarely used
+  …
+});
+```
+
+This also works in CommonJS files. The file is loaded the first time, and after that it's there.
+
+## 5. You get the real thing, not a copy (For later)
+
+```js
+// c.mjs
+export let count = 0;
+export const inc = () => { count++; };
+```
+
+```js
+import { count, inc } from './c.mjs';
+inc();
+console.log(count);
+```
+
+```
+import     1       you see the change
+require    0       (with const { count, inc } = …) that was a copy
+```
+
+You see the change, but you can't make it: `count = 5` gives `Assignment to constant variable`. Only the file that owns it may change it.
+
+## 6. When two files need each other (For later)
+
+CommonJS gives you something half ready, without a word. Modules say it clearly:
+
+```console
+$ node ea.mjs
+export const b="B"+a;
+                   ^
+ReferenceError: Cannot access 'a' before initialization
+```
+
+If you get this for something that's **imported**, there's a circle. If the thing is only used later, inside a function, it even works. But put what both need into a third file.
+
+## 7. Using older packages
+
+Most of the packages on npm still use `module.exports`. Usually you won't notice:
+
+```js
+import express from 'express';           // module.exports becomes the default
+```
+
+If a name isn't found (`does not provide an export named …`), take the whole thing and then unpack it:
+
+```js
+import pkg from 'old-package';
 const { thing } = pkg;
 ```
 
-### CommonJS importing ESM
+## Things people get wrong
 
-Historically impossible; now allowed for synchronous graphs (no top-level await),
-returning a namespace object:
+| Mistake | Better |
+|---|---|
+| `Cannot use import statement outside a module` | `"type": "module"` is missing in `package.json` |
+| `require is not defined` | you're in a module. Write `import` |
+| `__dirname is not defined` | `import.meta.dirname` |
+| `assert { type: 'json' }` from an older tutorial | it's called `with` now |
+| A file `index.js` that passes on everything from 50 others | importing one small thing loads all 50. Slow tests, and circles |
 
-```js
-const { default: d, x } = require('./esm.mjs');
+## Cheat sheet
+
+```
+"type": "module"                         in package.json
+export function f() {}                   import { f } from './file.js'       with the ending!
+export default x                         import anything from './file.js'
+await import('./big.js')                 only when it's needed
+import.meta.dirname   .main              where am I?   was I started directly?
+import a from './a.json' with { type: 'json' }
 ```
 
-Verified on Node 22: `require('./esm.mjs')` → `{ __esModule: true, default: 'd', x: 42 }`.
+## Practice
 
-## 8. Pitfalls
+You change an old project from `require` to `import`. Put these errors in the order in which you'll meet them, and say what to do: `__dirname is not defined`, `Cannot use import statement outside a module`, `ERR_MODULE_NOT_FOUND './routes'`.
 
-```js
-// 1. Missing extension — the #1 ESM error
-import { add } from './math';         // ERR_MODULE_NOT_FOUND → './math.js'
+<details>
+<summary>Answer</summary>
 
-// 2. Importing a named export that doesn't exist — caught at LINK time, not runtime
-import { ad } from './math.js';       // SyntaxError: does not provide an export named 'ad'
+1. `Cannot use import statement outside a module`: nothing can be read yet. Add `"type": "module"`.
+2. `ERR_MODULE_NOT_FOUND './routes'`: now it's looking for the files. Write `'./routes.js'` or `'./routes/index.js'`.
+3. `__dirname is not defined`: only appears when the code **runs**, perhaps just in one rarely used route. So search for it in the whole project: `grep -rn "__dirname\|require(" src/`.
 
-// 3. __dirname in ESM
-fs.readFileSync('./x.json');          // relative to cwd, not the file
-fs.readFileSync(path.join(import.meta.dirname, 'x.json'));   // ✅
+</details>
 
-// 4. Mutating the default export's binding
-import config from './config.js';
-config = {};                          // ❌ TypeError
+---
 
-// 5. Expecting require's snapshot semantics
-// ESM gives live bindings; a destructured copy is still a snapshot
-import { count } from './counter.js';
-const copy = count;                   // snapshot from here on
-
-// 6. Circular imports → TDZ
-// "Cannot access 'x' before initialization" — the ESM equivalent of CJS's {} surprise
-```
-
-## 9. CJS vs ESM, side by side
-
-| | CommonJS | ESM |
-|---|---|---|
-| Syntax | `require` / `module.exports` | `import` / `export` |
-| Loading | synchronous, at call site | async, graph resolved up front |
-| Static analysis | limited | full (tree shaking works) |
-| Bindings | snapshot of exports | **live** |
-| Hoisting | no | imports hoisted |
-| Strict mode | opt-in | always |
-| Top-level `this` | `module.exports` | `undefined` |
-| Top-level `await` | ❌ | ✅ |
-| `__dirname` | ✅ | ❌ (`import.meta.dirname`) |
-| Extensions | optional | **required** |
-| Conditional load | `require` anywhere | `await import()` |
-| Caching | `require.cache` | module map (not user-accessible) |
-| Cycles | partial exports (silent) | TDZ error or live binding |
-
-## 10. Cheat sheet
-
-```js
-export const a = 1;
-export default fn;
-export { a, b as c };
-export * from './x.js';
-
-import def from './m.js';
-import { a, b as c } from './m.js';
-import * as ns from './m.js';
-import './side-effect.js';
-const m = await import('./m.js');
-
-import.meta.url
-import.meta.dirname      // Node 20.11+
-import.meta.filename
-import data from './d.json' with { type: 'json' };
-
-// ESM replacements for CJS specifics
-const require = createRequire(import.meta.url);
-if (import.meta.main) main();          // newer Node
-```
+[← 04. CommonJS](./04-commonjs-modules.md) · [05 index](./README.md) · **Next:** [06. How modules work](./06-how-module-system-works.md) →

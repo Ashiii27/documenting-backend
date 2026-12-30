@@ -1,297 +1,150 @@
 # Global Objects: `__dirname`, `__filename`, `process`
 
-Node's global scope contains real globals (`process`, `Buffer`, timers) and, in
-CommonJS, five **module-scoped pseudo-globals** that are not globals at all.
-Knowing which is which prevents a lot of confusion.
+> Your app reads `config.json`. On your computer it works. On the server: "no such file". The file is there, you can see it! Where on earth is Node looking?
 
-## 1. The two categories
+> **Verification:** run with Node.js 26.15.
 
-| Category | Members | Available where |
-|---|---|---|
-| **True globals** | `global`, `globalThis`, `process`, `Buffer`, `console`, `setTimeout`, `URL`, `fetch`, `structuredClone`, `queueMicrotask`, `TextEncoder`… | everywhere, in every module |
-| **CJS pseudo-globals** | `require`, `module`, `exports`, `__dirname`, `__filename` | **only** CommonJS files |
+**New to this?** Read sections 1 to 3.
 
-The pseudo-globals are parameters of the function Node wraps your file in (see
-[How the module system works](./06-how-module-system-works.md)):
+## 1. "Here" can mean two things
+
+```mermaid
+flowchart LR
+  subgraph disk["Your files"]
+    direction TB
+    a["shop/src/read.mjs<br/>shop/src/config.json"]
+  end
+  you["you're standing in shop/<br/>and type: node src/read.mjs"] --> disk
+  disk --> q1["./config.json<br/>looks in shop/ and fails"]
+  disk --> q2["import.meta.dirname<br/>is shop/src, and works"]
+  class q1 bad
+  class q2 good
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
+```
+
+- **Where you stood** when you started the program: `process.cwd()`. All paths like `./config.json` in `readFile` start from there.
+- **Where the file with the code is**: `import.meta.dirname`.
+
+I tried both, from the folder above:
+
+```console
+$ node src/read.mjs
+relative: ENOENT
+dirname: { a: 1 }
+```
+
+On a server, your program is often started from `/`. So for files that belong to your code, always use the second:
 
 ```js
-(function (exports, require, module, __filename, __dirname) {
-  // your file's code goes here
-});
-```
-
-Which is exactly why in ESM they don't exist:
-
-```
-$ node -e 'console.log(typeof __dirname, typeof require)'   # CJS eval
-string function
-
-$ node meta.mjs                                             # ESM
-dirname: /tmp/modtest
-filename: /tmp/modtest/meta.mjs
-url: file:///tmp/modtest/meta.mjs
-typeof __dirname: undefined
-typeof require: undefined
-```
-
-## 2. `__dirname` and `__filename`
-
-```js
-// CommonJS
-__filename   // '/srv/app/src/config.js'   — absolute path to THIS file
-__dirname    // '/srv/app/src'             — directory of THIS file
-```
-
-Both are **absolute**, and both are resolved at module load. Compare with the
-things people confuse them with:
-
-| Expression | Value |
-|---|---|
-| `__dirname` | directory of the current module — **stable** |
-| `process.cwd()` | the directory the process was *started* in — changes with `cd` |
-| `'.'` / `'./x'` in `fs` calls | relative to `process.cwd()`, **not** to your file |
-| `import.meta.dirname` | ESM equivalent (Node 20.11+) |
-
-This is *the* classic deployment bug:
-
-```js
-// ❌ works locally (you run node from the project root), breaks under systemd/Docker
-const config = JSON.parse(fs.readFileSync('./config.json', 'utf8'));
-
-// ✅ always relative to the source file
-const path = require('node:path');
-const config = JSON.parse(
-  fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')
-);
-```
-
-Under systemd, Docker, or cron the working directory is often `/` or the
-service's own `WorkingDirectory`, so `./config.json` points somewhere else
-entirely.
-
-### ESM equivalents
-
-```js
-import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 
-// Node 20.11+ / 21.2+
-const dir = import.meta.dirname;
-const file = import.meta.filename;
-
-// Portable fallback
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const file = path.join(import.meta.dirname, 'config.json');
+const config = JSON.parse(await readFile(file, 'utf8'));
 ```
 
-`import.meta.url` is a `file://` URL — not a path — so string operations on it
-break with spaces (`%20`) and on Windows (`file:///C:/…`). Convert with
-`fileURLToPath`, never with `.replace('file://', '')`.
+In CommonJS files, the same thing is called `__dirname` (the folder) and `__filename` (the file itself). In modules, those two don't exist. Old answers on the internet show three lines with `fileURLToPath` to get them back. You don't need that any more.
 
-Resolving a sibling file relative to the module:
+| Language | The folder of this code | Where the program was started |
+|---|---|---|
+| Node.js | `import.meta.dirname` or `__dirname` | `process.cwd()` |
+| Python | `Path(__file__).parent` | `Path.cwd()` |
+| Go | there's no source folder when it runs. Pack files into the program with `//go:embed` | `os.Getwd()` |
+| Java | `Main.class.getResourceAsStream("/config.json")` | `System.getProperty("user.dir")` |
+| C# | `AppContext.BaseDirectory` (where the program is) | `Directory.GetCurrentDirectory()` |
 
-```js
-// ESM, modern
-const dataPath = path.join(import.meta.dirname, 'data.json');
+## 2. `process`: your running program
 
-// ESM, older Node
-const dataPath = new URL('./data.json', import.meta.url);   // a URL
-```
+You don't have to import it. The parts you'll use:
 
-## 3. `process` — the object worth knowing properly
+| | |
+|---|---|
+| `process.env.PORT` | settings. [Always text](../02-terminal-command-line-basics/04-environment-variables.md) |
+| `process.argv` | what was typed after `node` |
+| `process.exitCode = 1` | "it didn't work" |
+| `process.on('SIGTERM', …)` | we're being asked to stop |
+| `process.memoryUsage()` | how much memory? |
+| `process.uptime()` | for how many seconds has it been running? |
+| `process.version`, `process.platform` | `v26.15.1`, `linux` |
+| `process.stdout.isTTY` | is a person watching, or is it going into a file? |
 
-`process` is a global instance of `EventEmitter`, representing the running
-program.
+The last one explains why output is colourful in your terminal and plain in a log file. Programs ask for it.
 
-### Startup and identity
-
-```js
-process.argv          // ['/usr/bin/node', '/srv/app/index.js', '--port', '3000']
-process.execArgv      // node flags only: ['--enable-source-maps']
-process.pid           // current PID
-process.ppid          // parent PID
-process.platform      // 'linux' | 'darwin' | 'win32' | 'freebsd' | …
-process.arch          // 'x64' | 'arm64' | …
-process.version       // 'v22.22.3'
-process.versions      // { node, v8, uv, openssl, modules, … }
-process.release       // { name:'node', lts:'Jod', … }
-process.title         // process name shown in `ps`
-```
-
-### Environment and working directory
+### The two last chances
 
 ```js
-process.env.NODE_ENV           // string | undefined — always a string
-process.env.PORT ?? '3000'
-delete process.env.SECRET      // possible, and pointless for security
-process.cwd()                  // '/srv/app'
-process.chdir('/tmp')          // ⚠️ process-wide; avoid in a server
-```
-
-`process.env` values are **always strings or undefined** — `PORT=3000` is the
-string `'3000'`. And it's mutable for the whole process, so a library can
-overwrite your config. Copy what you need at startup and validate it.
-
-### Lifecycle
-
-```js
-process.exitCode = 1;          // preferred: exit naturally with this code
-process.exit(0);               // immediate; pending writes can be lost
-
-process.on('exit', (code) => {
-  // SYNCHRONOUS ONLY — you cannot await here
+process.on('uncaughtException', (error) => {
+  console.error(error);
+  process.exitCode = 1;
+  server.close();          // finish the others, then end. Something else starts it again
 });
-
-// graceful shutdown
-process.on('SIGTERM', async () => {
-  server.close();              // stop accepting new connections
-  await drain();               // finish in-flight work
-  process.exit(0);
-});
-process.on('SIGINT', () => { /* Ctrl+C */ });
-
-process.on('uncaughtException', (err) => { log(err); process.exit(1); });
-process.on('unhandledRejection', (reason) => { log(reason); process.exit(1); });
-process.on('warning', (w) => log(w));
 ```
 
-The `exit` handler can't do async work. Anything you must finish before dying has
-to be handled on `SIGTERM`, before returning.
+This runs when an error got past everything else. **Write it down and end the program.** Don't carry on as if nothing had happened, because you don't know what's half finished.
 
-### Streams
+## 3. Always there, without importing
 
-```js
-process.stdout.write('no newline');
-process.stderr.write('to stderr\n');
-process.stdin.on('data', (chunk) => {});
-process.stdin.setEncoding('utf8');
+| For | Use |
+|---|---|
+| Waiting | `setTimeout`, `setInterval` |
+| The web | `fetch`, `URL`, `Headers`, `FormData` |
+| A random id | `crypto.randomUUID()` |
+| A real copy of an object | `structuredClone(order)` |
+| Measuring time | `performance.now()` |
+| Raw bytes | `Buffer.from('hello').toString('base64')` |
+| Giving up after a while | `AbortSignal.timeout(3000)` |
 
-// stdout is a pipe/file when redirected, a TTY when interactive
-process.stdout.isTTY           // undefined when piped
-process.stdin.isTTY
+**Measure with `performance.now()`, and not with `Date.now()`.** `Date.now()` is the clock on the wall, and clocks get adjusted. If that happens in between, your request took −2 seconds.
+
+**`structuredClone` instead of `JSON.parse(JSON.stringify(x))`.** The old trick turns dates into text and loses `undefined`.
+
+## 4. Don't add your own (For later)
+
+You could write `globalThis.db = connect()`, and use `db` everywhere. It's tempting, and you'd regret it:
+
+- Nobody reading `db.query(…)` can see where it comes from.
+- Two files that use the same name overwrite each other, without an error.
+- In a test, you can't put anything else in its place.
+
+Use `export` and `import`. A module runs only once, so everybody gets the same one anyway.
+
+Where do `require`, `module` and `__dirname` come from, then, if they aren't global? They're parameters of a function that Node wraps around your file. The [last note](./06-how-module-system-works.md) shows it.
+
+## Things people get wrong
+
+| Mistake | Better |
+|---|---|
+| `readFile('./templates/mail.html')` | `path.join(import.meta.dirname, 'templates', 'mail.html')` |
+| `new URL(import.meta.url).pathname` for a path | breaks with spaces (`%20`) and on Windows. Take `import.meta.dirname` |
+| Reading `process.env` in fifty places | one `config.js` that checks everything at the start |
+| `process.on('uncaughtException', () => {})` | hides every error. Write it down and stop |
+
+## Cheat sheet
+
+```
+import.meta.dirname      folder of this file            (old: __dirname)
+process.cwd()            where the program was started
+process.env / argv / exitCode / on('SIGTERM')
+performance.now()        for measuring
+structuredClone(x)       a real copy
+crypto.randomUUID()      an id
 ```
 
-`console.log` writes to `stdout`; `console.error` to `stderr`. Keeping them
-separate is why `node app.js > out.log 2> err.log` works, and why logs should go
-to stderr (so `stdout` can carry data).
+## Practice
 
-### Resources and timing
+A script that sends invoices reads `./template.html`. By hand it works. As a nightly job (`0 2 * * * node /srv/app/jobs/invoices.mjs`) it fails with `ENOENT`. Why? Give two solutions, and say which is better.
 
-```js
-process.memoryUsage()          // { rss, heapTotal, heapUsed, external, arrayBuffers }
-process.cpuUsage()             // { user, system } in microseconds
-process.uptime()               // seconds since start
-process.resourceUsage()        // maxRSS, fsRead, fsWrite, …
-process.hrtime.bigint()        // monotonic nanoseconds — use for durations
-process.hrtime()               // legacy [seconds, nanoseconds]
-```
+<details>
+<summary>Answer</summary>
 
-```js
-const t = process.hrtime.bigint();
-doWork();
-console.log(`took ${Number(process.hrtime.bigint() - t) / 1e6}ms`);
-```
+The scheduler starts it from another folder, usually the home folder of the user. So `./template.html` is looked for there.
 
-Prefer `performance.now()` (from `node:perf_hooks`, global since 16) for
-durations — it's monotonic, high-resolution, and the same API as the browser.
-`Date.now()` is wall-clock and can jump backwards on NTP adjustments.
+1. `cd /srv/app/jobs && node invoices.mjs` in the schedule. That works until somebody forgets it.
+2. `path.join(import.meta.dirname, 'template.html')` in the code. That's better, because it works no matter who starts it from where.
 
-### `process.nextTick` and the queue
+</details>
 
-```js
-process.nextTick(() => { /* microtask-ish, highest priority */ });
-```
+---
 
-Covered in detail in [event-driven architecture](../04-nodejs-core/04-event-driven-architecture.md).
-
-## 4. Other globals you'll actually use
-
-```js
-// Cross-platform global object
-globalThis.setTimeout === setTimeout     // true
-global === globalThis                    // true in Node (don't rely on it in ESM-strict code)
-
-// Bytes — Node-specific, no browser equivalent at this position
-Buffer.from('hello').toString('base64')  // 'aGVsbG8='
-Buffer.alloc(1024)
-
-// Web-standard APIs now available in Node
-new URL('https://x.dev/a?b=1').searchParams.get('b')   // '1'
-new TextEncoder().encode('hi')                          // Uint8Array
-structuredClone({ a: { b: 1 } })                        // deep copy
-await fetch('https://example.com')                      // Node 18+
-new AbortController().signal
-performance.now()
-crypto.randomUUID()                                     // webcrypto, global
-queueMicrotask(fn)
-```
-
-Timers and scheduling: `setTimeout`, `setInterval`, `setImmediate`,
-`clearTimeout`, `clearInterval`, `clearImmediate`, `queueMicrotask`.
-
-## 5. Don't add to the global object
-
-```js
-// ❌ pollutes every module, breaks in ESM-strict bundlers, invisible dependencies
-global.myHelper = function () {};
-```
-
-Reasons to refuse:
-
-- Any module can read or clobber it; name collisions with future Node APIs are
-  real (`crypto`, `navigator`, `fetch`, `structuredClone` all became globals and
-  broke packages that had claimed those names).
-- It defeats static analysis, so bundlers and test tools can't see the dependency.
-- In a worker, `globalThis` is a different object — the "global" you set in the
-  main thread simply isn't there.
-
-Use a module export instead. The only sanctioned exceptions are TypeScript
-declaration merging for a framework-level feature (e.g. `declare global`) and
-test setup that must run before modules load (`--import ./setup.js`).
-
-## 6. Environment detection, correctly
-
-```js
-// Am I in Node?
-typeof process !== 'undefined' && process.versions?.node
-
-// Do I have a DOM?
-typeof document !== 'undefined'
-
-// Am I in a worker thread?
-import { isMainThread } from 'node:worker_threads'
-
-// Am I CommonJS?
-typeof module !== 'undefined' && typeof module.exports !== 'undefined'
-// (or, better, just don't write format-agnostic module code)
-```
-
-Don't sniff `process.browser` (a bundler convention), `window`, or `navigator` —
-each one has become a Node global at some point and made the check lie.
-
-## 7. Cheat sheet
-
-```js
-// Paths
-__dirname                 // CJS: directory of this file
-__filename                // CJS: full path of this file
-import.meta.dirname       // ESM (Node 20.11+)
-import.meta.filename
-import.meta.url           // file:// URL — convert with fileURLToPath
-process.cwd()             // where the process was started (NOT your file)
-
-// Process
-process.argv.slice(2)     // CLI args
-process.env.KEY           // always string | undefined
-process.exitCode = 1      // preferred over process.exit()
-process.platform / arch / version / pid
-process.memoryUsage()     // rss, heapUsed, external
-performance.now()         // durations
-process.hrtime.bigint()   // nanosecond monotonic
-
-// Signals
-process.on('SIGTERM', shutdown)
-process.on('SIGINT', shutdown)
-process.on('uncaughtException', fatal)
-process.on('unhandledRejection', fatal)
-```
+[← 02. Running `.js` files](./02-running-js-files.md) · [05 index](./README.md) · **Next:** [04. CommonJS](./04-commonjs-modules.md) →

@@ -1,220 +1,96 @@
 # REPL
 
-**R**ead–**E**val–**P**rint **L**oop: an interactive Node prompt where each line
-you type is evaluated immediately. It's the fastest way to answer "what does this
-API actually return?" without creating a file.
+> "What does this function give back again?" You could search the internet. Or you could just ask Node, and have the answer in three seconds.
 
-## 1. Starting it
+> **Verification:** typed into Node.js 26.15.
 
-```bash
-node                       # no arguments → REPL
-node -i                    # force REPL even when stdin is a pipe
-node --inspect             # REPL + Chrome DevTools debugging
-```
+## Try it
 
-```
+Type `node` without a file name:
+
+```console
 $ node
-Welcome to Node.js v22.22.3.
+Welcome to Node.js v26.15.1.
 Type ".help" for more information.
 > 1 + 1
 2
-> _
-2
-> 'abc'.toUpperCase()
-'ABC'
+> _ * 10
+20
+> new Date('2026-12-31').getDay()
+4
 ```
 
-The prompt is `>`; a continuation prompt of `...` means it's still waiting for
-syntax to complete.
+It **r**eads what you type, **e**valuates it, **p**rints the result, and starts again (**l**oop). Hence the name. `_` is always the last result.
 
-## 2. What it gives you that a file doesn't
+It's a laboratory: nothing you do in there can break your project.
 
-```js
-> _                                  // the last evaluated value
-> const os = require('node:os')      // require works
-undefined
-> os.availableParallelism()
-2
-> await Promise.resolve('tla works') // top-level await, no wrapper needed
-'tla works'
-> typeof require
-'function'
-> typeof module
-'object'
-> typeof __dirname                   // not defined in the REPL — see §6
-'undefined'
-```
+## What makes it useful
 
-Features worth using:
-
-| Feature | Behaviour |
+| | |
 |---|---|
-| Last value | `_` holds it, so you can keep computing from the previous result |
-| Full inspection | objects print nested; for unlimited depth use `util.inspect(obj, { depth: null })` |
-| Top-level `await` | works directly — no wrapper, no flag |
-| Auto-completion | Tab completes properties and paths |
-| Multi-line | opening `{`/`(`/`[` continues the line until the brackets balance |
-| History | persisted in `~/.node_repl_history` (TTY sessions only) |
+| **Tab**, twice | shows everything an object can do. Type `'abc'.` and press Tab twice. That's quicker than any documentation |
+| `await` | works directly: `await fetch('https://example.com')` |
+| Node's own modules | already there: `os.cpus().length`, `path.join('a', 'b')` |
+| ↑ | brings back earlier lines, even from yesterday |
+| `.editor` | for several lines. Ctrl + D runs them |
+| `.load file.js` | runs a file and keeps its functions |
+| `.exit`, or Ctrl + D | leave |
 
-## 3. REPL dot-commands
+If you see `...` instead of `>`, a bracket is still open. Close it, or press Ctrl + C.
 
-They're commands, not JavaScript. Verified `.help` output on Node 22:
+## Three small traps
 
-```
-> .help
-.break   Sometimes you get stuck, this gets you out
-.clear   Alias for .break
-.exit    Exit the REPL
-.help    Print this help message
-.load    Load JS from a file into the REPL session
-.save    Save all evaluated commands in this REPL session to a file
+**`import` doesn't work there.** But Node tells you what to type instead:
 
-Press Ctrl+C to abort current expression, Ctrl+D to exit the REPL
+```console
+> import os from "node:os"
+SyntaxError: Cannot use import statement inside the Node.js REPL, alternatively use
+dynamic import: const { default: os } = await import("node:os");
 ```
 
-Practical usage:
+**`const` twice is an error:** `Identifier 'q' has already been declared`. Use `let`, or start again with `.clear`.
+
+**"It worked in the REPL!"** Perhaps only because of something you typed ten lines earlier. If it's important, put it in a file.
+
+## Even quicker: one line
 
 ```bash
-> .load ./scratch.js          # run a file's contents in this session
-> .save session.txt           # write every command you typed to a file
-```
-
-Verified:
-
-```
-> .load snip.js
-> loaded
-99
-> .save saved.txt
-Session saved to: saved.txt
-```
-
-So `.load` is a way to pull in helper functions, and `.save` is a way to turn a
-successful experiment into a file you can edit — both cheap and underused.
-
-## 4. Keys
-
-| Key | Effect |
-|---|---|
-| `Ctrl+C` (once) | abort the current line/expression |
-| `Ctrl+C` (twice at empty prompt) | exit |
-| `Ctrl+D` | exit |
-| `Ctrl+L` | clear screen (shell-dependent) |
-| `Tab` | autocomplete |
-| `↑` / `↓` | history |
-
-A common trap: `Ctrl+C` during a **hung synchronous operation** (an infinite
-loop, a blocking syscall) does not return you to the prompt until the operation
-yields. Kill the process instead.
-
-## 5. REPL vs "just run a file"
-
-| | REPL | `node file.js` |
-|---|---|---|
-| State | persists between lines | fresh per run |
-| Startup | interactive, no argv | `process.argv` available |
-| Redeclaration | `const a` twice → **SyntaxError** | normal module scoping |
-| Output | printed automatically | only what you `console.log` |
-| Repeatability | none (not saved unless you `.save`) | reproducible |
-| Good for | exploring APIs, checking a value | anything real |
-
-Verified redeclaration behaviour (differs from a browser console, which allows it):
-
-```
-> const a = 1
-undefined
-> const a = 2
-Uncaught SyntaxError: Identifier 'a' has already been declared
-```
-
-Notably the REPL is closer to a module than to a script: `const`/`let` persist
-across lines, and redeclaring is an error. To start over, `.clear` or restart.
-
-## 6. REPL gotchas
-
-1. **No `__dirname`/`__filename`.** They don't exist in the REPL (there's no
-   module file). Use `process.cwd()` and `path.resolve()`.
-
-   ```js
-   > require('node:path').resolve('data.json')
-   '/current/working/dir/data.json'
-   ```
-
-2. **Relative requires resolve from the current working directory**, not from any
-   file — verified: with `a.js` in cwd, `require('./a')` returns `1`. In a script,
-   `'./a'` is relative to *the script*.
-
-3. **State you forget is state you'll miss.** A REPL experiment that "worked"
-   often depended on something you typed ten lines earlier. Re-run it as a file
-   before believing it.
-
-4. **The REPL is not a benchmarking tool.** Single runs are dominated by JIT warmup;
-   use `node --cpu-prof` or `benchmark`-style loops for numbers.
-
-5. **It evaluates as you type.** Pasting multi-line code containing blank lines can
-   execute half of it before you finish. Use `.editor` for multi-line input:
-
-   ```
-   > .editor
-   // Entering editor mode (Ctrl+D to finish)
-   function f(a) {
-     return a * 2;
-   }
-   ^D
-   ```
-
-6. **`require` vs `import`.** The REPL is CommonJS-flavoured, so `import` at the
-   prompt is a syntax error — use `await import('./x.mjs')` or `require()`.
-
-## 7. When to use the REPL (and when not to)
-
-**Good uses**
-
-```js
-> new Date('2026-11-01T00:00:00Z').toISOString()   // quick sanity checks
-> JSON.stringify({a:1, b:undefined})               // "what does this do, really?"
-> require('node:crypto').randomUUID()
-> [1,2,3].reduce((a,b)=>a+b)                       // verify a one-liner
-> Object.keys(require('node:os')).length
-```
-
-**Better tools for the job**
-
-| Task | Tool |
-|---|---|
-| Debugging a running app | `node --inspect-brk app.js` + Chrome DevTools |
-| A repeatable experiment | a scratch file (`node scratch.js`) |
-| Testing behaviour | `node:test` (see below) |
-| Exploring a module's API | `node -p "Object.keys(require('x'))"` |
-| Long multi-line work | a file, with your editor's tooling |
-
-The REPL and `node -p` are the same idea; `-p` is better when you only need one
-expression and want it in your shell history:
-
-```bash
-node -p "'abc'.split('').length"
 node -p "process.version"
-node -p "require('./package.json').version"
+node -p "encodeURIComponent('tea & cake')"
+node -p "JSON.stringify({ a: undefined, b: null })"      # {"b":null}
+node -p "crypto.randomUUID()"
 ```
 
-## 8. A realistic 30-second session
+`-p` prints the result. That last one but one is a real surprise, by the way: `undefined` disappears from JSON, and `null` stays.
 
-```bash
-$ node
-> const { parse } = require('node:path')
-undefined
-> parse('/srv/app/dist/app.js')
-{
-  root: '/',
-  dir: '/srv/app/dist',
-  base: 'app.js',
-  ext: '.js',
-  name: 'app'
-}
-> parse('/srv/app/dist/app.js').name
-'app'
-> .exit
+## In real life
+
+- Check a date, a rounding or a regular expression **before** it goes into the code.
+- Decode something from a log: `node -p "Buffer.from('aGk=', 'base64').toString()"`.
+- Look at a package that you've just installed.
+
+Don't use it on a live server to "quickly change something in the database". There's no test, no review, and no way back.
+
+## In other languages
+
+| Language | Type | |
+|---|---|---|
+| Python | `python3` | the best known. `ipython` is nicer |
+| Java | `jshell` | since Java 9 |
+| C# | `csharprepl` | has to be installed |
+| Go | nothing built in | use [go.dev/play](https://go.dev/play/) |
+| PostgreSQL | `psql` | the same idea for databases |
+
+## Cheat sheet
+
+```
+node                     start          .exit  or Ctrl + D    leave
+Tab Tab                  what can this do?
+_                        last result
+node -p "expression"     one line, straight from the terminal
+await import("…")        instead of import
 ```
 
-Three questions answered, nothing left behind. That's the REPL doing its job —
-**exploration, not production**.
+---
+
+[← 05 index](./README.md) · **Next:** [02. Running `.js` files](./02-running-js-files.md) →
