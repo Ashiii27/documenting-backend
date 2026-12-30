@@ -1,342 +1,114 @@
-# `node:events` — The EventEmitter Pattern
+# `node:events`: The EventEmitter Pattern
 
-`EventEmitter` is Node's implementation of the observer pattern, and it's the
-backbone of the whole runtime: servers, streams, sockets, `process`, and the
-child-process APIs are all emitters. Learn it once, recognise it everywhere.
+> The ideas behind events are in [topic 04](../04-nodejs-core/04-event-driven-architecture.md). This is the page to look things up, with the parts that you need in real projects.
 
-```js
-import { EventEmitter } from 'node:events';
-```
+> **Verification:** run with Node.js 26.15. The numbers in the comments are what came out.
 
-## 1. The basics
+**For later**, unless you've just read topic 04 and want more.
+
+## 1. The most important methods
 
 ```js
-const bus = new EventEmitter();
-bus.on('order:created', (order) => console.log('created', order.id));
-bus.emit('order:created', { id: 42 });       // → created 42
+import { EventEmitter, once, on } from 'node:events';
+
+const shop = new EventEmitter();
 ```
 
-An emitter is a **map from event name to a list of functions**. `emit` calls them.
-That's it — there is no delivery guarantee, no persistence, no retry, and no
-queueing.
-
-## 2. `emit` is synchronous
-
-Verified:
-
-```js
-bus.on('ping', (n) => console.log('listener', n));
-console.log('before');
-bus.emit('ping', 1);
-console.log('after');
-```
-
-```
-before
-listener 1
-after
-```
-
-Consequences:
-
-- Listeners run **before `emit()` returns**, in registration order.
-- A slow listener slows down the emitter. If a listener does blocking work, the
-  publishing code blocks too.
-- An `async` listener is **not awaited** — `emit` returns immediately and the
-  promise floats:
-
-  ```js
-  bus.on('go', async () => { await save(); console.log('saved'); });
-  bus.emit('go');
-  console.log('emit returned');     // this prints BEFORE 'saved'
-  ```
-
-  So `emit` tells you nothing about whether the work succeeded. If you need the
-  result, use `events.once`, a promise-returning method, or `captureRejections`
-  (§6).
-
-- A listener that throws propagates out of `emit()` to the publisher, and later
-  listeners don't run.
-
-## 3. The API
-
-```js
-emitter.on(name, fn)               // subscribe (alias: addListener)
-emitter.prependListener(name, fn)  // subscribe at the FRONT
-emitter.once(name, fn)             // auto-removed after one call
-emitter.prependOnceListener(name, fn)
-emitter.off(name, fn)              // unsubscribe (alias: removeListener)
-emitter.removeAllListeners([name])
-emitter.emit(name, ...args)        // synchronous publish
-emitter.listeners(name)            // array of functions (once-wrappers unwrapped)
-emitter.rawListeners(name)         // includes the `once` wrapper functions
-emitter.listenerCount(name[, fn])
-emitter.eventNames()               // registered names
-emitter.setMaxListeners(n)         // raise the leak warning threshold (default 10)
-emitter.getMaxListeners()
-```
-
-Verified ordering and one-shot behaviour:
-
-```js
-e.on('x', () => order.push('first'));
-e.prependListener('x', () => order.push('prepended'));
-e.once('x', () => order.push('once'));
-e.emit('x'); e.emit('x');
-// order: prepended, first, once, prepended, first   ← the `once` vanished after 1
-// listenerCount('x') → 2
-```
-
-### `off` needs the same function reference
-
-```js
-emitter.on('data', () => {});         // anonymous
-emitter.off('data', () => {});        // ❌ no-op: a different function object
-
-const onData = (d) => handle(d);
-emitter.on('data', onData);
-emitter.off('data', onData);          // ✅
-```
-
-This is the #1 source of listener leaks and the #1 reason to write named
-handlers. If you must remove an anonymous listener, use `once` (self-removing) or
-`removeAllListeners(name)`.
-
-## 4. The `error` event is special
-
-```js
-new EventEmitter().emit('error', new Error('boom'));
-// throws → uncaught exception → process crashes if nobody catches it
-```
-
-Verified. Emitting `'error'` with **no listener** throws the error. That's
-deliberate — silent failure is worse — but it means:
-
-**Every emitter that can fail needs an error listener.**
-
-```js
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.error('port busy — another instance running?');
-    process.exit(1);
-  }
-  throw err;
-});
-```
-
-And inside a listener, an uncaught throw becomes an `'error'` event emission on
-some emitters, or a plain crash on others — so wrap risky listener bodies:
-
-```js
-bus.on('job', (job) => {
-  try { handle(job); }
-  catch (err) { logger.error({ err, job }, 'job handler failed'); }
-});
-```
-
-## 5. `events.once` — turn an event into a promise
-
-```js
-import { once } from 'node:events';
-
-await once(server, 'listening');
-const [code] = await once(child, 'exit');       // resolves with an ARRAY of args
-```
-
-Verified: `await once(emitter, 'ready')` after an `emit('ready', 42)` resolved to
-`[42]` — **the promise resolves with an array of the emitted arguments**, so
-destructure it.
-
-Also verified: it rejects if `'error'` is emitted, and it supports cancellation:
-
-```js
-try {
-  await once(emitter, 'never', { signal: ac.signal });
-} catch (err) {
-  err.code;      // 'ABORT_ERR'
-}
-```
-
-`once` removes its listener on settle — no leak, which is exactly why it beats
-hand-rolled `new Promise(resolve => emitter.on(...))`.
-
-## 6. Async listeners and `captureRejections`
-
-By default an async listener's rejection is an **unhandled rejection** (fatal in
-Node). `captureRejections` routes it to the `'error'` event instead:
-
-```js
-const e = new EventEmitter({ captureRejections: true });
-e.on('error', (err) => console.log('captured rejection →', err.message));
-e.on('go', async () => { throw new Error('async listener failed'); });
-e.emit('go');
-```
-
-Verified output: `captured rejection → async listener failed`.
-
-Alternatively, provide a `Symbol.for('nodejs.rejection')` method for finer control,
-or just don't put async work in listeners you can't observe.
-
-## 7. `events.on` — an async iterator over events
-
-For consuming a stream of events in a loop, `on()` is cleaner than callbacks and
-gives natural backpressure control point:
-
-```js
-import { on } from 'node:events';
-
-for await (const [value] of on(emitter, 'tick')) {
-  process(value);
-  if (done(value)) break;          // breaks cleanly and removes the listener
-}
-```
-
-Verified: yields `1, 2, 3` in order from three emits.
-
-```js
-on(emitter, 'data', { highWaterMark: 1 })   // bounded queue → backpressure
-```
-
-`on` handles cleanup on `break`/`throw`, which is why it's the right tool for
-"consume every event until X" logic. For a single event, use `once`.
-
-## 8. Leaks, warnings, and how to spot them
-
-```
-(node:2206) MaxListenersExceededWarning: Possible EventEmitter memory leak
-detected. 11 tick listeners added to [EventEmitter]. MaxListeners is 10.
-Use emitter.setMaxListeners() to increase limit
-```
-
-Verified wording. This warning is usually **correct**. The classic cause:
-
-```js
-// ❌ one listener per request, never removed
-app.get('/x', (req) => {
-  bus.on('tick', () => doSomething(req));      // grows forever
-});
-```
-
-Fixes:
-
-```js
-// Subscribe once at startup
-bus.on('tick', tickHandler);
-
-// Or scope the lifetime and clean up
-const handler = () => doSomething(req);
-bus.on('tick', handler);
-req.on('close', () => bus.off('tick', handler));      // ← essential
-```
-
-Raising the limit (`setMaxListeners(50)` or `setMaxListeners(0)` for unlimited) is
-appropriate only when you *know* the count is bounded — e.g. one listener per
-expected DB pool member. Otherwise you've just silenced the smoke alarm.
-
-`EventEmitter.setMaxListeners(n)` (static) sets the default for **all** emitters
-from then on, which is handy in tests and dangerous everywhere else.
-
-## 9. Node's emitters, so you recognise them
-
-```js
-import http from 'node:http';
-
-const server = http.createServer();
-server instanceof (await import('node:events')).EventEmitter;   // true (verified)
-server.eventNames();      // [ 'connection', 'listening' ]      (verified)
-```
-
-| Emitter | Events |
+| | |
 |---|---|
-| `http.Server` | `request`, `connection`, `listening`, `close`, `error`, `upgrade` |
-| `http.IncomingMessage` (`req`) | `data`, `end`, `error`, `aborted`, `close` |
-| `http.ServerResponse` (`res`) | `finish`, `close`, `error` |
-| streams (Readable) | `data`, `end`, `error`, `close`, `pause`, `resume` |
-| streams (Writable) | `drain`, `finish`, `error`, `pipe`, `unpipe` |
-| `net.Socket` | `connect`, `data`, `end`, `timeout`, `close`, `error` |
-| `child_process` | `exit`, `close`, `error`, `message`, `spawn` |
-| `process` | `exit`, `beforeExit`, `uncaughtException`, `unhandledRejection`, `SIGTERM`, `SIGINT`, `warning` |
+| `shop.on('order', fn)` | every time |
+| `shop.once('order', fn)` | only the first time |
+| `shop.off('order', fn)` | stop. Needs the same `fn` |
+| `shop.emit('order', data)` | call all of them, **now**. `true` if somebody was listening |
+| `shop.listenerCount('order')` | how many? Useful for finding leaks |
 
-Because every stream is an emitter, "add an `error` handler" applies to files,
-sockets, and child processes too. An unhandled `'error'` on a stream is an
-uncaught exception — that's why the missing `.on('error')` is such a common crash.
+Three rules from topic 04, because they matter so much: `emit` doesn't wait for `async` listeners. An `error` that nobody listens to is thrown. And what's in here is gone after a restart.
 
-## 10. When to use events (and when not to)
+## 2. Waiting for one event, but not forever
 
-**Good fits**
+```js
+const [port] = await once(worker, 'message', { signal: AbortSignal.timeout(5000) });
+```
 
-- One thing happens, many interested parties → in-process notification.
-- Repeated occurrences over time (`data`, `tick`, `message`).
-- The emitter doesn't know or care who listens (decoupling).
-- Streaming/incremental data.
+`once` turns an event into a promise. Three details:
 
-**Bad fits**
+- The result is a **list**, because `emit` can pass several values. Hence the `[port]`.
+- If an `error` event comes first, it throws. That's what you want.
+- **Without the time limit, you might wait forever**, for an event that has already happened.
 
-| Situation | Use instead |
+## 3. `async` listeners that fail
+
+This ends your program:
+
+```js
+shop.on('order', async () => { throw new Error('mail server is down'); });
+shop.emit('order');
+```
+
+Nobody is waiting for that promise, so nobody catches its error. There are two solutions. Catch it inside:
+
+```js
+shop.on('order', async (order) => {
+  try { await sendMail(order); } catch (error) { log.error(error); }
+});
+```
+
+Or let the emitter send all of them to `error`:
+
+```js
+const shop = new EventEmitter({ captureRejections: true });
+shop.on('error', (error) => log.error(error));
+```
+
+## 4. A loop over events
+
+```js
+for await (const [price] of on(prices, 'change', { signal })) {
+  await save(price);                // the next one waits until this is finished
+}
+```
+
+Practical if things have to be done **one after the other**. The events that arrive in the meantime are kept in memory. If they come faster than you can save them, that list grows and grows.
+
+## 5. Things in Node that send events
+
+You use these all the time without noticing:
+
+| Object | Events worth knowing |
 |---|---|
-| One result, once | a promise / `events.once` |
-| The result matters after the fact | a queue with persistence (SQS/Kafka) |
-| The work must not be lost on crash | a durable queue, not an emitter |
-| Request → response | a function call or promise |
-| Ordering/retry guarantees | a real broker |
+| server | `request`, `listening`, **`error`** (port already in use) |
+| `res`, the answer | `finish` (all sent), **`close`** (the visitor is gone, finished or not) |
+| files and streams | `data`, `end`, **`error`** |
+| `process` | `SIGTERM`, `uncaughtException` |
+| child programs | `exit`, **`error`** (couldn't be started) |
 
-**An `EventEmitter` is not a message queue.** If the process dies, in-flight
-events are gone. Never put payments, emails, or webhooks behind an in-process
-emitter and call it reliable.
+A stream without an `error` listener is one of the most common reasons why a Node server dies. `pipeline` [takes care of it](./02-fs.md).
 
-## 11. Practical patterns
+If you see `req.on('aborted')` in older code: it's deprecated. Today it's `res.on('close', …)` together with `res.writableFinished`.
 
-**Typed events** (makes the bus usable in TypeScript, and self-documenting in JS):
+## 6. Names
 
-```js
-/** @typedef {{ 'user:created': [user: User], 'user:deleted': [id: string] }} Events */
-
-class TypedEmitter extends EventEmitter {
-  emit(event, ...args) { return super.emit(event, ...args); }
-}
-```
-
-**Namespacing** to avoid collisions as an app grows:
+With twenty events, a mistake like `emit('order-created')` and `on('orderCreated')` is easy to make, and there's **no error message**. The event simply disappears. So write the names down in one place:
 
 ```js
-bus.emit('order:created', order);
-bus.emit('order:shipped', order);
-bus.emit('user:deleted', id);
+export const Events = Object.freeze({
+  OrderCreated: 'order.created',
+  OrderPaid: 'order.paid',
+});
 ```
 
-**Awaiting an event with a timeout**
+Name them in the **past**: "order created", and not "create order". An event says what has happened. It doesn't give orders.
 
-```js
-const ac = new AbortController();
-const timer = setTimeout(() => ac.abort(), 5000);
-try {
-  const [payload] = await once(bus, 'ready', { signal: ac.signal });
-} finally {
-  clearTimeout(timer);
-}
+## Cheat sheet
+
+```
+on / once / off / emit
+await once(x, 'ready', { signal: AbortSignal.timeout(5000) })     result is a list
+{ captureRejections: true }          failed async listeners go to 'error'
+for await (… of on(x, 'change'))     one after the other
+names                                in one place, in the past tense
 ```
 
-**Converting an emitter into a stream** — `stream.Readable.from(events.on(...))` —
-and back, `pipeline`.
+---
 
-## 12. Reference
-
-```js
-// Instance
-on / addListener            prependListener
-once                        prependOnceListener
-off / removeListener        removeAllListeners
-emit(name, ...args)         // SYNCHRONOUS
-listeners / rawListeners    listenerCount
-eventNames                  setMaxListeners / getMaxListeners
-
-// Module functions
-once(emitter, name[, opts])          // → Promise<args[]>, rejects on 'error'
-on(emitter, name[, opts])            // → async iterator
-getEventListeners(emitter, name)     // stdlib-safe alternative to .listeners()
-setMaxListeners(n[, ...emitters])
-addAbortListener(signal, listener)
-
-// Options
-new EventEmitter({ captureRejections: true })
-```
+[← 05. `os`](./05-os.md) · [07 index](./README.md) · **Next topic:** [08. npm](../../npm/) →

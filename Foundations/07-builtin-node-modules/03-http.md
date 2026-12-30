@@ -1,443 +1,232 @@
-# `node:http` — A Raw HTTP Server ⭐
+# `node:http`: A Raw HTTP Server ⭐
 
-Everything above `node:http` — Express, Fastify, Koa, Nest — is this module plus a
-router and some conveniences. Knowing the raw API means you can read framework
-source, debug "headers already sent", write a tiny service with zero
-dependencies, and understand exactly where a proxy or framework has interfered.
+> Build a small API without any framework, once. After that, Express isn't magic any more, only convenient.
 
-Both sides are here: serving requests and making them.
+> **Verification:** [`tiny-server.mjs`](./examples/tiny-server.mjs) was run with Node.js 26.15, and every answer below came from it through curl.
 
-## 1. The smallest server
+**New to this?** Read sections 1 to 5. The rest is **for later**.
+
+## 1. The smallest one
 
 ```js
 import http from 'node:http';
 
 const server = http.createServer((req, res) => {
-  res.writeHead(200, { 'content-type': 'text/plain' });
   res.end('hello');
 });
-
-server.listen(3000, () => console.log('http://localhost:3000'));
+server.listen(3000);
 ```
 
-`createServer(handler)` — the handler runs once **per request**; the server stays
-up. `listen` binds and starts the event loop's network polling.
+The function runs **once for each request**. `req` is what the visitor wants, and `res` is how you answer.
+
+If you forget `res.end()`, the visitor waits. Forever, from their point of view.
+
+## 2. What's in `req`
+
+| | Example | Watch out |
+|---|---|---|
+| `req.method` | `'POST'` | |
+| `req.url` | `'/teas?page=2'` | only the last part, without `https://…` |
+| `req.headers` | `{ host: '…', cookie: '…' }` | all names are in **small letters** |
+| the body | | isn't there yet. See section 4 |
+
+## 3. What to do with `res`
 
 ```js
-server.listen(3000);                    // all interfaces
-server.listen(3000, '127.0.0.1');       // loopback only (safer for local dev)
-server.listen(0);                       // random free port (great for tests)
-server.address()                        // { address, family, port }
+res.writeHead(201, { 'content-type': 'application/json' });
+res.end(JSON.stringify({ id: 2 }));
 ```
 
-Bind to `127.0.0.1` in tests and behind a reverse proxy; `0.0.0.0` when it must be
-reachable. Binding to `0.0.0.0` by accident is how internal dev servers end up
-exposed.
+First status and headers, then the body. **After the first byte of the body, status and headers can't be changed**, because they're already on their way. If you try, you get the most famous error of all Node servers:
 
-### Port collisions
+```
+Error [ERR_HTTP_HEADERS_SENT]: Cannot set headers after they are sent to the client
+```
+
+It nearly always means that you've answered twice. A `return` is missing:
 
 ```js
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.error('port 3000 is taken — another instance running?');
-    process.exit(1);
-  }
-  throw err;
-});
+if (!user) send(res, 401, …);          // ❌ and it simply goes on
+send(res, 200, user);
+
+if (!user) return send(res, 401, …);   // ✅
 ```
 
-Verified: a second `listen` on an occupied port emits `error` with
-`code: 'EADDRINUSE'`. **Unhandled, this crashes the process** — and on a
-restart-loop it looks like "the app randomly dies at boot".
+## 4. The body comes in pieces
 
-## 2. The request object
+A large body arrives bit by bit. You collect the pieces and then put them together:
 
 ```js
-server = http.createServer((req, res) => {
-  req.method        // 'GET' | 'POST' | …
-  req.url           // '/users/42?tab=posts'  ← PATH ONLY, no scheme or host!
-  req.headers       // lower-cased keys: { host, 'user-agent', accept, … }
-  req.httpVersion   // '1.1'
-  req.socket.remoteAddress   // peer IP (may be a proxy — see §9)
-  req.complete      // has the request fully arrived
-});
-```
+const MAX_BODY = 100 * 1024;                    // 100 KB
 
-Three facts that cause most raw-`http` bugs:
-
-1. **`req.url` is not a full URL.** No scheme, no host — just path + query. You
-   need a base to parse it:
-   ```js
-   const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
-   ```
-2. **Header names are lower-cased** (`req.headers['content-type']`, never
-   `Content-Type`). Lookups are case-insensitive only because of that normalisation.
-3. **Headers can be `string | string[]`.** `set-cookie` and repeated headers arrive
-   as an array; treating them as strings produces `"a,b"` where you wanted both.
-
-## 3. The response object
-
-```js
-res.statusCode = 201;                             // set the code
-res.setHeader('content-type', 'application/json');// add a header
-res.writeHead(201, { 'content-type': 'application/json' });  // code + headers at once
-res.write('partial');                             // stream part of the body
-res.end('{"ok":true}');                           // finish
-
-res.headersSent                                   // true once headers are flushed
-res.getHeader('content-type')
-res.removeHeader('cache-control')
-res.setTimeout(ms, cb)                            // per-response timeout
-```
-
-`writeHead` returns `res`, so this works (verified — the 400 came back correctly):
-
-```js
-res.writeHead(400).end('bad request');
-```
-
-### Content-Length vs chunked
-
-If you set `content-length`, Node sends it and closes the body at that byte count.
-If you don't, Node uses **chunked** transfer encoding. Verified raw response:
-
-```
-HTTP/1.1 200 OK
-content-type: application/json
-Date: Sun, 01 Nov 2026 17:09:29 GMT
-Connection: keep-alive
-Keep-Alive: timeout=5
-Transfer-Encoding: chunked
-
-{"method":"GET","ok":true}
-```
-
-Setting `content-length` for a known-size body is better: clients can show
-progress and proxies can behave predictably.
-
-```js
-const body = JSON.stringify(data);
-res.writeHead(200, {
-  'content-type': 'application/json; charset=utf-8',
-  'content-length': Buffer.byteLength(body),      // BYTES, not characters
-});
-res.end(body);
-```
-
-`Buffer.byteLength` vs `body.length` matters for any non-ASCII text — emoji make
-the character count smaller than the byte count, and a wrong `content-length`
-truncates the response.
-
-### "Cannot set headers after they are sent"
-
-The single most common framework error, and its cause is always the same: a second
-`writeHead`/`setHeader` after the body started. Guard it:
-
-```js
-if (res.headersSent) return;      // e.g. after a stream failed mid-flight
-res.writeHead(500).end('error');
-```
-
-### Common headers you'll set by hand
-
-```js
-res.setHeader('content-type', 'application/json; charset=utf-8');
-res.setHeader('cache-control', 'public, max-age=60');
-res.setHeader('etag', `"${hash}"`);
-res.setHeader('x-request-id', id);
-res.setHeader('content-security-policy', "default-src 'self'");
-res.setHeader('strict-transport-security', 'max-age=31536000; includeSubDomains');
-```
-
-**Never interpolate unvalidated input into a header value** — `\r\n` in a header
-value is request/response splitting (Node rejects invalid characters, but don't
-rely on that for values you echo back).
-
-## 4. Reading the body
-
-The body is a **stream**; there is no `req.body`. You must read and decode it.
-
-```js
-async function readBody(req, limit = 1024 * 1024) {
-  const chunks = [];
+async function readJson(req) {
+  const pieces = [];
   let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) {
-      const err = new Error('payload too large');
-      err.statusCode = 413;
-      err.code = 'LIMIT';
-      throw err;
-    }
-    chunks.push(chunk);
+  for await (const piece of req) {
+    size += piece.length;
+    if (size > MAX_BODY) throw new HttpError(413, 'too large');
+    pieces.push(piece);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  try {
+    return JSON.parse(Buffer.concat(pieces).toString('utf8'));
+  } catch {
+    throw new HttpError(400, 'that is not JSON');
+  }
 }
 ```
 
-Then:
+Three things in there are easy to forget:
+
+1. **A limit.** Without it, somebody sends you 10 GB, and your memory is full. Express does this for you: `express.json()` stops at 100 KB.
+2. **`JSON.parse` can fail.** That's the visitor's mistake, so 400, not 500.
+3. **Put the pieces together first, then turn them into text.** An `é` is two bytes. If a piece ends in the middle of it, `text += piece` gives you `�`.
+
+## 5. The whole thing
+
+[`tiny-server.mjs`](./examples/tiny-server.mjs) has two routes and fits on one screen. This is its heart:
 
 ```js
-const raw = await readBody(req);
-let data;
-try {
-  data = raw ? JSON.parse(raw) : {};
-} catch (err) {
-  res.writeHead(400, { 'content-type': 'application/json' });
-  return res.end('{"error":"invalid json"}');
-}
-```
-
-Rules that are not optional:
-
-- **Always cap the size.** Without a limit, one `POST` of 10 GB exhausts memory —
-  a trivial denial of service. Verify against `content-length` *and* count bytes
-  as they arrive (the header can lie or be absent).
-- **Only parse JSON if the content type says so.** Otherwise you're parsing
-  whatever anyone sends.
-- **`JSON.parse` failures are client errors (400), not 500s.**
-- Streaming bodies (file uploads) should go straight to disk or another stream,
-  never into a buffer.
-
-## 5. Verified: a complete small server
-
-```js
-import http from 'node:http';
-
-const MAX_BODY = 100 * 1024;
-const routes = new Map();
-
-routes.set('GET /health', (req, res) => {
-  res.writeHead(200, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ ok: true, uptime: process.uptime() }));
-});
-
-routes.set('POST /echo', async (req, res) => {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > MAX_BODY) {
-      res.writeHead(413, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: 'payload too large' }));
-      req.destroy();
-      return;
-    }
-    chunks.push(chunk);
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = URL.parse(req.url, 'http://localhost');         // null if it's nonsense
+    if (!url) throw new HttpError(400, 'strange address');
+    const route = routes[`${req.method} ${url.pathname}`];
+    if (!route) throw new HttpError(404, 'not found');
+    const { status, data } = await route(req);
+    send(res, status, data);
+  } catch (error) {
+    if (!error.status) console.error(error);    // ours: write it down
+    send(res, error.status ?? 500, { error: error.status ? error.message : 'something went wrong' });
   }
-  let body;
-  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); }
-  catch { return res.writeHead(400).end('{"error":"invalid json"}'); }
-
-  res.writeHead(201, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ received: body }));
-});
-
-const server = http.createServer((req, res) => {
-  const { pathname } = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
-  const handler = routes.get(`${req.method} ${pathname}`);
-  if (!handler) {
-    res.writeHead(404, { 'content-type': 'application/json' });
-    return res.end(JSON.stringify({ error: 'not found' }));
-  }
-  Promise.resolve(handler(req, res)).catch((err) => {
-    if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: 'internal' }));
-  });
-});
-
-server.listen(3460, '127.0.0.1');
-```
-
-Observed with `curl`:
-
-```
-GET  /health        → 200 {"ok":true,"uptime":0.81}
-POST /echo {"a":1}  → 201 {"received":{"a":1}}
-POST /echo not json → 400
-POST /echo 200 KB   → 413
-GET  /nope          → 404
-```
-
-Note the pieces a framework would give you: the `Map` router, the error-to-status
-mapping, the body parser with a limit, and the `Promise.resolve(...).catch` that
-keeps an async handler's rejection from becoming an unhandled rejection.
-
-## 6. Timeouts — the defaults, and why they matter
-
-Verified on a fresh server:
-
-```
-server.requestTimeout  : 300000   (5 minutes)
-server.headersTimeout  :  60000   (60 seconds)
-server.keepAliveTimeout:   5000   (5 seconds)
-```
-
-They exist to stop slow clients holding connections (slowloris). Tune them for
-your traffic:
-
-```js
-server.requestTimeout = 30_000;       // whole request must arrive within 30s
-server.headersTimeout = 10_000;       // headers within 10s
-server.keepAliveTimeout = 65_000;     // keep-alive idle timeout
-server.headersTimeout = Math.max(server.headersTimeout, 1000);
-```
-
-**`keepAliveTimeout` is where the classic `502`s come from.** If your Node server's
-keep-alive timeout is *shorter* than the load balancer's idle timeout, the LB
-reuses a connection Node has just closed → sporadic 502/ECONNRESET for real users,
-invisible in tests. Rule: `lb idle timeout < node keepAliveTimeout` (e.g. ALB 60 s,
-Node 65–75 s).
-
-Also worth setting:
-
-```js
-server.maxRequestsPerSocket = 1000;   // recycle long-lived connections
-server.timeout = 0;                   // socket inactivity (0 = disabled; use the above)
-```
-
-## 7. Graceful shutdown
-
-```js
-process.on('SIGTERM', () => {
-  server.close((err) => {                 // stop accepting NEW connections
-    if (err) { console.error(err); process.exit(1); }
-    process.exit(0);                       // only after in-flight requests finish
-  });
-  server.closeIdleConnections();           // drop idle keep-alive sockets now
-  setTimeout(() => {
-    server.closeAllConnections();          // force the stragglers
-    process.exit(1);
-  }, 10_000).unref();
 });
 ```
 
-- `close()` alone waits for keep-alive connections to go idle — which can be the
-  full `keepAliveTimeout`, and your orchestrator may `SIGKILL` you first.
-- `closeIdleConnections()` (Node 18.2+) immediately closes connections with no
-  in-flight request. This is what makes shutdown fast.
-- `closeAllConnections()` is the hammer for a hard deadline.
-- Verified: `server.close()` fires its callback cleanly once connections are done.
-
-## 8. The client side
-
-```js
-import http from 'node:http';
-
-const req = http.request(
-  { host: '127.0.0.1', port: 3460, path: '/', method: 'GET', headers: { 'x-test': '1' } },
-  (res) => {
-    let body = '';
-    res.setEncoding('utf8');
-    res.on('data', (c) => (body += c));
-    res.on('end', () => console.log(res.statusCode, body, res.httpVersion));
-  }
-);
-
-req.on('error', (err) => console.error('request failed', err.code));
-req.write('body if any');
-req.end();
+```mermaid
+flowchart LR
+  r["request"] --> t["inside try:<br/>address, route, body, work"] -->|"fine"| a["answer<br/>200, 201"]
+  t -->|"throws"| e["catch:<br/>one place for all errors"] --> b["answer<br/>400, 404, 413, 422, 500"]
+  class a good
+  class b bad
+  classDef good fill:#dff3e4,stroke:#2e7d4f,color:#123d25
+  classDef bad fill:#fde2e1,stroke:#c0392b,color:#5b1a14
 ```
 
-Verified: `200 pong | httpVersion: 1.1`.
-
-`http.get(url, cb)` is `http.request` with the method set and `end()` called for
-you.
-
-### Agents and connection reuse
-
-```js
-import { Agent } from 'node:http';
-
-const agent = new Agent({ keepAlive: true, maxSockets: 50, maxFreeSockets: 10 });
-http.request({ host, port, path, agent }, cb);
-
-http.globalAgent.keepAlive;    // TRUE in Node 19+ (was false before)
-http.globalAgent.maxSockets;   // Infinity by default
+```console
+$ curl localhost:3000/teas
+[{"id":1,"name":"Assam"}]                      200
+$ curl localhost:3000/teas -d '{"name":"Earl Grey é"}'
+{"id":2,"name":"Earl Grey é"}                  201
+$ curl localhost:3000/teas -d '{"name":""}'
+{"error":"name is missing"}                    422
+$ curl localhost:3000/teas -d 'not json'
+{"error":"that is not JSON"}                   400
+$ curl localhost:3000/teas --data-binary @300kb.txt
+{"error":"too large"}                          413
+$ curl localhost:3000/nope
+{"error":"not found"}                          404
 ```
 
-That changed in Node 19: the **global agent enables keep-alive by default** now.
-It means fewer TCP/TLS handshakes — but it also means sockets stay open, and a
-service that used to exit immediately may now hang on shutdown until idle sockets
-time out. Explicit agents still matter for controlling `maxSockets` per upstream.
+Now compare this with Express: `app.get`, `express.json()`, error middleware. You've just built small versions of all three.
 
-### `https`
+### One request that ends the whole server
 
-```js
-import https from 'node:https';
-https.request({ hostname: 'example.com', path: '/', method: 'GET' }, cb);
+Why does the code say `URL.parse` and not the usual `new URL(req.url, …)`? And why is it **inside** the `try`? Because of this. An earlier version of this very note had the line outside. Then I sent an address that no browser would ever send:
+
+```console
+$ printf 'GET http:// HTTP/1.1\r\nHost: x\r\n\r\n' | nc localhost 3460
+$ curl localhost:3460/health
+curl: (7) Failed to connect
 ```
 
-Same API, plus TLS options (`ca`, `cert`, `key`, `rejectUnauthorized`,
-`servername` for SNI). For most client work today, prefer `fetch` (built on
-undici, with connection pooling and `AbortSignal` support) and keep `http`/`https`
-for servers or when you need raw socket control.
+`new URL('http://')` throws. Nobody caught it. **The whole server was gone, for everyone, because of one line of text.** You don't need a password for that, or any special knowledge.
 
-## 9. Security checklist for a raw server
+Two rules come out of it:
 
-| Risk | Mitigation |
+- Everything in a request is text from a stranger. **Even the address.**
+- All of your code belongs inside the `try`, from the first line on.
+
+## 6. How long do you wait? (For later)
+
+Node has limits already. You can look at them:
+
+| Setting | Normal | For |
+|---|---|---|
+| `server.headersTimeout` | 60 s | the headers must have arrived |
+| `server.requestTimeout` | 300 s | the whole request must have arrived. For a normal API, 30 s is plenty |
+| `server.keepAliveTimeout` | **5 s** | how long an unused connection stays open |
+
+Set the last one higher than the value of your load balancer (65 s if that waits for 60), or you'll get [rare and mysterious 502 errors](../01-how-the-internet-works/04-request-response-cycle.md).
+
+None of them limits **your own** slow code. That's a [separate topic](../../Production/25-reliability/01-timeouts.md).
+
+## 7. Stopping politely (For later)
+
+```js
+process.on('SIGTERM', () => server.close());    // finish what's running, then end
+```
+
+`close()` takes no new visitors, and finishes with the ones who are there. I tried it: the program ended with 0. In real projects, add a time limit and close the database as well. [Topic 28](../../Operations/28-docker-cicd-deployment/) has the full version.
+
+## 8. Asking others
+
+`http.request` can also send requests. But `fetch` is much easier, and built in:
+
+```js
+const res = await fetch('https://api.example.com/teas', { signal: AbortSignal.timeout(3000) });
+if (!res.ok) throw new Error(`they said ${res.status}`);
+```
+
+Both lines matter: `fetch` waits for minutes without a limit, and it doesn't think that a 500 is an error. [Topic 13](../../Express/13-calling-and-debugging-your-api/) has more.
+
+## In other languages
+
+[Topic 18](../../Languages/18-one-api-five-languages/) builds the same API in Node.js, Python, Go, Java and C#, so that you can compare. And would you use the built-in server for real work?
+
+| Language | Built in | For real projects |
+|---|---|---|
+| Node.js | `node:http` | usually Express, Fastify or NestJS on top |
+| Python | `http.server` | **never**. Its own documentation says so. Use FastAPI or Django |
+| Go | `net/http` | yes, very often without a framework |
+| Java | `com.sun.net.httpserver` | rarely. Spring Boot |
+| C# | none in the base library | ASP.NET Core |
+
+## When would you do it by hand?
+
+For a tiny helper with one or two routes, or a health check in a program that isn't a web server. For everything else, take a framework. It's been tested by thousands of people against exactly this kind of surprise.
+
+## Things people get wrong
+
+| Mistake | Better |
 |---|---|
-| Unbounded body → OOM | cap bytes while streaming; reject early on `content-length` |
-| Slowloris | keep `headersTimeout`/`requestTimeout` low |
-| Header injection | never echo input into headers; strip `\r\n` |
-| Request smuggling | don't trust both `content-length` and `transfer-encoding`; put a strict proxy in front (Nginx, HAProxy) |
-| Spoofed client IP | only trust `x-forwarded-for` from known proxies |
-| Host header attacks | validate `host` against an allowlist if you generate URLs from it |
-| Memory leak on big responses | stream large payloads instead of buffering |
-| Crash on malformed input | `try/catch` around parsing; catch handler rejections |
-| Missing TLS | terminate TLS at a proxy, or use `https.createServer` with real certs |
+| No limit for the body | always one |
+| `'content-length': body.length` | `Buffer.byteLength(body)`. Bytes, not letters |
+| Sending `error.message` to visitors with a 500 | "something went wrong". The details belong in your log |
+| `req.on('data')` with `text += piece` | collect, then `Buffer.concat` |
 
-Two practical notes:
+## Cheat sheet
 
-```js
-// Don't log or trust raw headers wholesale — they're attacker-controlled
-// and can be huge or misleading.
-const ua = String(req.headers['user-agent'] ?? '').slice(0, 200);
+```
+http.createServer((req, res) => …)     once for each request
+req.url                                only path and ?query. Text from a stranger!
+URL.parse(req.url, 'http://localhost') null instead of an exception
+res.writeHead(status, headers)         before the body, and only once
+return send(…)                         don't answer twice
+try { everything } catch               one uncaught error ends the server
 ```
 
-And for HTTP/2: `http2.createSecureServer()` gives you multiplexing, but the API
-differs substantially (streams, not req/res). In practice you terminate HTTP/2 at
-the proxy/CDN and keep the app on HTTP/1.1.
+## Practice
 
-## 10. Raw `http` vs a framework
+Add `DELETE /teas/1` to [`tiny-server.mjs`](./examples/tiny-server.mjs). Which status do you send if it worked, if the tea doesn't exist, and if someone asks for `/teas/abc`?
 
-**Write it raw when:** you need one or two endpoints, a webhook receiver, a health
-probe, an internal sidecar proxy, or zero dependencies. Also when you're learning —
-this module is the whole substrate.
+<details>
+<summary>Answer</summary>
 
-**Use a framework when:** you need routing with parameters, middleware, validation,
-error mapping, and content negotiation. Reimplementing those is how you ship a bug.
+`204` without a body, `404`, and `400` or `404` (choose one, and stay with it).
 
-Rough size check for the server in §5: ~40 lines with a router, body parsing, a
-size limit, error mapping, and 404s. Express would be ~10 lines and better tested.
-Choose deliberately, not out of fear of either.
+You'll notice that `routes['DELETE /teas/1']` can't work, since the number changes. You need something like `/^\/teas\/(\d+)$/`. That's the moment when people begin to like [routers](../../Express/10-routing/).
 
-## 11. Reference
+</details>
 
-```js
-// Server
-const server = http.createServer(handler)      // handler(req, res) per request
-server.listen(port[, host][, cb])              // 'listening' event
-server.address()                               // { address, family, port }
-server.close([cb])                             // stop accepting new conns
-server.closeIdleConnections()                  // Node 18.2+
-server.closeAllConnections()
-server.on('error')                             // EADDRINUSE etc.
-server.requestTimeout / headersTimeout / keepAliveTimeout / maxRequestsPerSocket
+---
 
-// Request
-req.method  req.url  req.headers  req.httpVersion  req.socket.remoteAddress
-for await (const chunk of req) { }              // body
-
-// Response
-res.statusCode = 200
-res.setHeader(name, value) / res.writeHead(code, headers)
-res.write(chunk) / res.end([body])
-res.headersSent
-res.setHeader('content-length', Buffer.byteLength(body))
-
-// Client
-http.request(options[, cb])  http.get(url[, cb])
-new http.Agent({ keepAlive, maxSockets })
-https.request / https.get
-```
+[← 02. `fs`](./02-fs.md) · [07 index](./README.md) · **Next:** [04. `url`](./04-url.md) →

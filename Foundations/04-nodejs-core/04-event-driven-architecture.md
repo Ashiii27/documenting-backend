@@ -173,7 +173,7 @@ await once(server, 'listening');      // also throws if "error" comes first
 |---|---|
 | once, with a result | a promise, `await` |
 | again and again | an event |
-| again and again, with a lot of data | a stream, [topic 27](../../BeyondREST/27-graphql-and-grpc/) |
+| again and again, with a lot of data | a stream, [topic 07](../07-builtin-node-modules/02-fs.md) |
 
 Events aren't remembered, by the way. If you start listening after it has happened, you wait forever.
 

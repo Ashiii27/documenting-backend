@@ -1,107 +1,53 @@
 # Built-in Node Modules
 
-Six core modules that cover most of what a backend actually does: manipulate
-paths, touch the filesystem, speak HTTP, parse URLs, ask the OS questions, and
-broadcast events. They need no dependencies and no install step, and every
-framework you'll use is built on them.
+> Before you install a package, look in the box that came with Node. Files, web servers, addresses and events are already in there.
 
-## Contents
+> **Verification:** all programs in [`examples/`](./examples/) were run, in Node.js 26.15, Python 3.14 and Go 1.27. Outputs in the notes are copied from there.
 
-| # | Module | What it's for | Notes |
-|---|--------|---------------|-------|
-| 01 | `node:path` | treating file paths as data (no I/O) | [01-path.md](./01-path.md) |
-| 02 | `node:fs` | reading/writing files, sync + async | [02-fs.md](./02-fs.md) |
-| 03 | `node:http` | **raw HTTP server and client** ⭐ | [03-http.md](./03-http.md) |
-| 04 | `node:url` | parsing and building URLs | [04-url.md](./04-url.md) |
-| 05 | `node:os` | CPUs, memory, platform, temp dirs | [05-os.md](./05-os.md) |
-| 06 | `node:events` | `EventEmitter`, the observer pattern | [06-events.md](./06-events.md) |
+## Notes
 
-## Always use the `node:` prefix
+| # | Note | For | The thing courses forget |
+|---|---|---|---|
+| 1 | [`path`](./01-path.md) | names of files and folders | a visitor who asks for `../../etc/passwd` |
+| 2 | [`fs`](./02-fs.md) | reading and writing files | a file that's only half written |
+| 3 | [`http`](./03-http.md) | a web server without a framework | one strange request that ends your server |
+| 4 | [`url`](./04-url.md) | taking addresses apart and building them | `new URL('javascript:…')` is a valid URL |
+| 5 | [`os`](./05-os.md) | the computer that you're running on | what the numbers mean in a container |
+| 6 | [`events`](./06-events.md) | telling others that something happened | waiting for one event, with a time limit |
+
+**New to this?** Read 1 to 4. The other two are short, and **for later**.
+
+## Why learn this, if there's Express?
+
+Because Express is a thin layer on top of it. Here's one request for a file, and who does what:
+
+```mermaid
+flowchart LR
+  r["GET<br/>/files/tea.pdf"] --> h["http<br/>receives it"] --> u["url<br/>takes it apart"] --> p["path<br/>in our folder?"] --> f["fs<br/>reads it"]
+```
+
+If you've built this once by hand, you know what a framework does for you. And when an error says `ERR_HTTP_HEADERS_SENT`, you know where it comes from.
+
+## Always write `node:`
 
 ```js
-import fs from 'node:fs';           // ✅ unambiguous, can't be shadowed
-import fs from 'fs';                // ⚠️ works, but an npm package can claim it
+import fs from 'node:fs/promises';
 ```
 
-## How they fit together
+It works without `node:` as well, for historical reasons. With it, everybody sees that this is built in and not a package.
 
-A single request to `GET /files/report.pdf` touches five of the six:
+## The same box in other languages
 
-```
-   HTTP request line:  "GET /files/report.pdf?dl=1 HTTP/1.1"
-        │
-        ▼
-   ① node:http        server callback fires with (req, res)
-        │                req.method, req.url, req.headers
-        ▼
-   ② node:url         new URL(req.url, base) → pathname + searchParams
-        │                pathname = '/files/report.pdf'
-        ▼
-   ③ node:path        join(UPLOAD_DIR, 'report.pdf') + containment check
-        │                and join(__dirname, …) so cwd doesn't matter
-        ▼
-   ④ node:fs          createReadStream(file) → pipe into res
-        │                (streams are ⑤ EventEmitters underneath)
-        ▼
-   ⑤ node:events      'data' / 'end' / 'error' events drive the copy
-        │
-        ▼
-   ⑥ node:os          hostname + load in the log line for this request
-```
+| For | Node.js | Python | Go | Java | C# |
+|---|---|---|---|---|---|
+| Paths | `node:path` | `pathlib` | `path/filepath` | `java.nio.file.Path` | `System.IO.Path` |
+| Files | `node:fs/promises` | `pathlib`, `open()` | `os` | `java.nio.file.Files` | `System.IO.File` |
+| Web server | `node:http` | `http.server` (only for trying things) | **`net/http`** (used for real) | `com.sun.net.httpserver` | ASP.NET Core |
+| Addresses | `URL` | `urllib.parse` | `net/url` | `java.net.URI` | `System.Uri` |
+| The computer | `node:os` | `os`, `platform` | `runtime`, `os` | `Runtime` | `Environment` |
 
-That chain is the mental model: **HTTP in, URL parsed, path resolved, filesystem
-read, events propagated, OS observed.**
+Go is special here. Its built-in web server is so good that many companies use it without any framework.
 
-## Which module for which job
+---
 
-| I need to… | Module | Function |
-|---|---|---|
-| know if a path is absolute | `path` | `path.isAbsolute` |
-| stop cwd-dependent bugs | `path` | `path.join(__dirname, …)` |
-| read a config file at boot | `fs` | `readFileSync` (blocking is fine here) |
-| serve a file without loading it | `fs` | `createReadStream` + `pipeline` |
-| write a file atomically | `fs` | temp file + `rename` |
-| create an endpoint with no framework | `http` | `createServer` |
-| call an internal service without `fetch` | `http` | `request` + an `Agent` |
-| read `?page=2` from a request | `url` | `new URL(req.url, base).searchParams` |
-| build a link safely | `url` | `new URL()` + `searchParams.set` |
-| size a worker pool | `os` | `availableParallelism()` |
-| write to a temp dir | `os` | `tmpdir()` + `mkdtemp` |
-| decouple two parts of an app | `events` | `EventEmitter` |
-| await a one-off event | `events` | `once(emitter, name)` |
-| consume a stream of events | `events` | `on(emitter, name)` |
-
-## The four rules that prevent most bugs in this area
-
-1. **`path`, not string concatenation.** `'a' + '/' + 'b'` breaks on Windows and
-   mangles `..`. Use `join`/`resolve`, and remember `resolve` lets an absolute
-   argument win.
-2. **Relative paths resolve against `process.cwd()`, not your file.** Any path
-   you read must be built from `__dirname` / `import.meta.dirname`.
-3. **Never buffer what you can stream.** `readFile` on a large file, or `http`
-   without a body-size limit, is an outage waiting for a big input.
-4. **Handle `err.code`, and check it.** `ENOENT`, `EACCES`, `EADDRINUSE`,
-   `EMFILE` mean different things and deserve different responses. Never branch on
-   `err.message`.
-
-## Reference: the imports
-
-```js
-import path from 'node:path';
-import fs from 'node:fs';                 // callbacks + *Sync
-import fsp from 'node:fs/promises';       // promises — prefer for request paths
-import http from 'node:http';
-import https from 'node:https';
-import { URL, URLSearchParams, fileURLToPath, pathToFileURL } from 'node:url';
-import os from 'node:os';
-import { EventEmitter, once, on } from 'node:events';
-```
-
-## Versions used
-
-Examples were run on **Node v22.22.3**, and quoted outputs are actual
-observations. Version-dependent bits are flagged inline, notably:
-`os.availableParallelism()` (18.14+), `fs.readdir({recursive})` (20+),
-`fs.glob` (22+), `path.matchesGlob` (22.5+), `server.closeIdleConnections()`
-(18.2+), `URL.canParse` (18.17+), and keep-alive being on by default for
-`http.globalAgent` (19+).
+[← 06. Asynchronous JavaScript](../../JavaScript/06-async-javascript/) · [Foundations](../README.md) · **Next:** [01. `path`](./01-path.md) →

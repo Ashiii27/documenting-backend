@@ -83,7 +83,7 @@ You'd never write a loop that runs for 500 ms on purpose. These do the same, and
 |---|---|
 | **anything ending in `Sync`**: `readFileSync`, `execSync`, `gzipSync` | the version without `Sync`, with `await` |
 | `bcrypt.hashSync(password, 12)` | `await bcrypt.hash(password, 12)` |
-| `JSON.parse` of 100 MB | don't accept bodies that big. [Streams](../../BeyondREST/27-graphql-and-grpc/) for the rest |
+| `JSON.parse` of 100 MB | don't accept bodies that big. [Streams](../07-builtin-node-modules/02-fs.md) for the rest |
 | `.sort()` or `.map()` on 500,000 rows | let the database do it: `ORDER BY … LIMIT 50` |
 | a complicated regular expression on a user's text | limit the length first. Some of them can [hang for minutes](../../Security/20-api-security/04-limits-and-abuse.md) |
 | `console.log` of a huge object, for every request | log less |
